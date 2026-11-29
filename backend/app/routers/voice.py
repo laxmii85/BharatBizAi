@@ -157,11 +157,13 @@ async def transcribe(
                 "No speech detected. Please speak clearly and try again.",
             )
 
+        prob = float(result["language_probability"])
         return {
             "success": True,
             "transcript": transcript,
             "language": result["language"],
-            "language_probability": result["language_probability"],
+            "language_probability": prob,
+            "low_confidence": prob < 0.55,
             "provider": "faster-whisper",
         }
 

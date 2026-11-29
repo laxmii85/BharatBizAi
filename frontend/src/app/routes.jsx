@@ -45,10 +45,11 @@ const InvoicesPage = lazy(() =>
 const SchemesPage = lazy(() =>
   import('../pages/SchemesPage').then((m) => ({ default: m.SchemesPage }))
 );
+const ProductsPage = lazy(() =>
+  import('../pages/ProductsPage').then((m) => ({ default: m.ProductsPage }))
+);
 
-const PLACEHOLDER_MODULES = [
-  { path: 'products', labelKey: 'nav.products', icon: Package },
-];
+const PLACEHOLDER_MODULES = [];
 
 function RouteFallback() {
   const { t } = useTranslation();
@@ -84,6 +85,7 @@ export function AppRoutes() {
               <Route path="imports" element={<ImportsPage />} />
               <Route path="invoices" element={<InvoicesPage />} />
               <Route path="schemes" element={<SchemesPage />} />
+              <Route path="products" element={<ProductsPage />} />
               <Route path="khata" element={<KhataPage />} />
               <Route path="customers" element={<CustomersPage />} />
               <Route

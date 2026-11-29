@@ -8,10 +8,11 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Info, Smartphone } from 'lucide-react';
+import { ArrowRight, Download, ExternalLink, Info, Smartphone } from 'lucide-react';
 import { Button } from '../common';
 import { useTranslation } from '../../i18n/useTranslation';
-import { ROUTES } from '../../utils/constants';
+import { API_BASE_URL, ROUTES } from '../../utils/constants';
+import { getApiAuthToken } from '../../services/apiClient';
 
 /**
  * Renders structured backend-supplied AI advisor extras inside an assistant bubble:
@@ -33,10 +34,42 @@ export function AdvisorResponseBlock({
     table,
     chart,
     evidence,
+    action_route: actionRoute,
+    action_label: actionLabel,
+    sources,
+    invoice_preview: invoicePreview,
+    report_download_url: reportDownloadUrl,
+    pdf_download_url: pdfDownloadUrl,
     follow_up_questions: followUpQuestions,
     follow_ups: legacyFollowUps,
     requires_registration: requiresRegistration,
   } = advisorData;
+
+  const triggerProtectedDownload = async (targetPath, filename) => {
+    if (!targetPath) return;
+    const base = API_BASE_URL.replace(/\/api\/?$/, '');
+    const fullUrl = targetPath.startsWith('http')
+      ? targetPath
+      : `${base}${targetPath}`;
+    const token = getApiAuthToken();
+    try {
+      const res = await fetch(fullUrl, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore download failure
+    }
+  };
 
   const followUps = (
     Array.isArray(followUpQuestions) && followUpQuestions.length > 0
@@ -177,6 +210,86 @@ export function AdvisorResponseBlock({
                 : `${item.label ? `${item.label}: ` : ''}${item.detail}`}
             </span>
           ))}
+        </div>
+      )}
+
+      {/* Invoice Draft Preview Card */}
+      {invoicePreview && (
+        <div className="rounded-xl border border-primary/25 bg-soft-mint/35 p-3 text-xs space-y-1.5">
+          <div className="flex items-center justify-between font-bold text-deep-teal">
+            <span>{invoicePreview.invoice_number} — {invoicePreview.customer_name}</span>
+            <span>₹{Number(invoicePreview.total || 0).toLocaleString('en-IN')}</span>
+          </div>
+          <p className="text-text-secondary">
+            Subtotal: ₹{invoicePreview.subtotal} · Tax: ₹{invoicePreview.tax_amount} · Status: {invoicePreview.status}
+          </p>
+        </div>
+      )}
+
+      {/* Official Government / Verified Sources */}
+      {Array.isArray(sources) && sources.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border-light bg-warm-white px-3 py-2 text-xs">
+          <span className="font-semibold text-deep-teal">Verified Sources:</span>
+          {sources.map((src, idx) => (
+            <a
+              key={idx}
+              href={src.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-primary underline hover:text-deep-teal"
+            >
+              <span>{src.label}</span>
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+          ))}
+        </div>
+      )}
+
+      {/* Module Navigation & Report Export Actions */}
+      {(actionRoute || reportDownloadUrl || pdfDownloadUrl || invoicePreview?.id) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {actionRoute && (
+            <Link to={actionRoute} className="inline-block">
+              <Button size="sm" variant="outline" rightIcon={ArrowRight}>
+                {actionLabel || 'Open Module'}
+              </Button>
+            </Link>
+          )}
+          {reportDownloadUrl && (
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={Download}
+              onClick={() => triggerProtectedDownload(reportDownloadUrl, 'bharatbiz_report.csv')}
+            >
+              Download CSV
+            </Button>
+          )}
+          {pdfDownloadUrl && (
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={Download}
+              onClick={() => triggerProtectedDownload(pdfDownloadUrl, 'bharatbiz_report.pdf')}
+            >
+              Download PDF
+            </Button>
+          )}
+          {invoicePreview?.id && (
+            <Button
+              size="sm"
+              variant="secondary"
+              leftIcon={Download}
+              onClick={() =>
+                triggerProtectedDownload(
+                  `/api/invoices/${invoicePreview.id}/pdf`,
+                  `${invoicePreview.invoice_number || 'invoice'}.pdf`
+                )
+              }
+            >
+              Download Invoice PDF
+            </Button>
+          )}
         </div>
       )}
 

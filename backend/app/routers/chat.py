@@ -38,6 +38,7 @@ class ChatMessageCreateIn(BaseModel):
     query: Optional[str] = None
     language: Optional[str] = None
     message_type: Optional[str] = "text"
+    pending_draft_id: Optional[int] = None
 
 
 def _serialize_conversation(conv: Conversation) -> dict:
@@ -251,6 +252,7 @@ async def send_message(
         bid=bid,
         history=history,
         previous_suggestions=previous_suggestions,
+        pending_draft_id=data.pending_draft_id,
     )
 
     reply_now = datetime.utcnow()
@@ -263,7 +265,19 @@ async def send_message(
         follow_up_questions=ai_result["follow_up_questions"],
         metadata_json={
             "status": ai_result["status"],
-            "evidence": ai_result["evidence"],
+            "intent": ai_result.get("intent"),
+            "evidence": ai_result.get("evidence"),
+            "kpis": ai_result.get("kpis"),
+            "table": ai_result.get("table"),
+            "action_route": ai_result.get("action_route"),
+            "action_label": ai_result.get("action_label"),
+            "sources": ai_result.get("sources"),
+            "invoice_preview": ai_result.get("invoice_preview"),
+            "draft": ai_result.get("draft"),
+            "navigation_action": ai_result.get("navigation_action"),
+            "report_download_url": ai_result.get("report_download_url"),
+            "pdf_download_url": ai_result.get("pdf_download_url"),
+            "sections": ai_result.get("sections"),
             "language": ai_result["language"],
         },
         created_at=reply_now,
@@ -281,10 +295,22 @@ async def send_message(
         "user_message": _serialize_message(user_msg),
         "assistant_message": _serialize_message(assistant_msg),
         "status": ai_result["status"],
+        "intent": ai_result.get("intent"),
         "answer": ai_result["answer"],
         "reply": ai_result["answer"],
         "language": ai_result["language"],
-        "evidence": ai_result["evidence"],
+        "kpis": ai_result.get("kpis"),
+        "table": ai_result.get("table"),
+        "evidence": ai_result.get("evidence"),
+        "action_route": ai_result.get("action_route"),
+        "action_label": ai_result.get("action_label"),
+        "sources": ai_result.get("sources"),
+        "invoice_preview": ai_result.get("invoice_preview"),
+        "draft": ai_result.get("draft"),
+        "navigation_action": ai_result.get("navigation_action"),
+        "report_download_url": ai_result.get("report_download_url"),
+        "pdf_download_url": ai_result.get("pdf_download_url"),
+        "sections": ai_result.get("sections"),
         "follow_up_questions": ai_result["follow_up_questions"],
         "follow_ups": ai_result["follow_up_questions"],
     }

@@ -28,11 +28,22 @@ function mapServerMessage(msg) {
     text: msg.message_content ?? msg.text ?? '',
     language: meta.language || 'en',
     attachmentName: null,
-    draft: null,
+    draft: meta.draft ? { ...meta.draft, uiStatus: 'draft' } : null,
     advisorData: isAssistant
       ? {
           status: meta.status || 'ok',
+          intent: meta.intent || null,
+          kpis: Array.isArray(meta.kpis) ? meta.kpis : null,
+          table: meta.table || null,
           evidence: Array.isArray(meta.evidence) ? meta.evidence : null,
+          action_route: meta.action_route || null,
+          action_label: meta.action_label || null,
+          sources: Array.isArray(meta.sources) ? meta.sources : null,
+          invoice_preview: meta.invoice_preview || null,
+          navigation_action: meta.navigation_action || null,
+          report_download_url: meta.report_download_url || null,
+          pdf_download_url: meta.pdf_download_url || null,
+          sections: Array.isArray(meta.sections) ? meta.sections : null,
           follow_up_questions: followUps,
           follow_ups: followUps,
         }

@@ -32,6 +32,7 @@ export const chatService = {
     content,
     language = 'en',
     messageType = 'text',
+    pendingDraftId = null,
   }) {
     const res = await apiClient.post(
       `/chat/conversations/${conversationId}/messages`,
@@ -39,6 +40,7 @@ export const chatService = {
         content,
         language,
         message_type: messageType,
+        pending_draft_id: pendingDraftId,
       },
       { timeout: 120000 }
     );

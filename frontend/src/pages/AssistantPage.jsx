@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Building2,
   History,
@@ -23,6 +23,7 @@ import {
   SuggestedQuestions,
   VoiceHeroCard,
 } from '../components/assistant';
+import { BusinessCapabilityCards } from '../components/assistant/BusinessCapabilityCards';
 import { assistantService } from '../services/assistantService';
 import { chatService } from '../services/chatService';
 import { transactionDraftService } from '../services/transactionDraftService';
@@ -133,6 +134,7 @@ export function AssistantPage() {
   } = useVoiceRecorder({ language });
 
   const location = useLocation();
+  const navigate = useNavigate();
   const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
   const [playingMessageId, setPlayingMessageId] = useState(null);
   const messagesEndRef = useRef(null);
@@ -315,10 +317,15 @@ export function AssistantPage() {
           }
         }
       } else if (!isGuest) {
+        const pendingDraftMsg = [...messages]
+          .reverse()
+          .find((m) => m.draft && m.draft.uiStatus === 'draft' && m.draft.draft_id);
+
         const data = await chatService.sendMessage({
           conversationId: convId,
           content: text,
           language: effectiveLanguage,
+          pendingDraftId: pendingDraftMsg?.draft?.draft_id || null,
         });
 
         syncConversationFromServer({
@@ -326,6 +333,17 @@ export function AssistantPage() {
           userMessage: null,
           assistantMessage: data.assistant_message,
         });
+
+        if (data.intent === 'confirm_pending_draft' && pendingDraftMsg) {
+          await handleConfirmDraft(pendingDraftMsg.id, pendingDraftMsg.draft);
+        } else if (data.intent === 'cancel_pending_draft' && pendingDraftMsg) {
+          handleCancelDraft(pendingDraftMsg.id);
+        }
+
+        const navRoute = data.navigation_action?.route;
+        if (navRoute && Object.values(ROUTES).includes(navRoute)) {
+          navigate(navRoute);
+        }
 
         const responseLang = data.language || effectiveLanguage;
         if (shouldPlayAudio && data.answer) {
@@ -537,13 +555,27 @@ export function AssistantPage() {
       ? businessProfile.businessName
       : null;
 
+  const managerTitle =
+    language === 'hi'
+      ? 'BharatBiz AI – आपका डिजिटल बिज़नेस मैनेजर'
+      : language === 'gu'
+        ? 'BharatBiz AI – તમારો ડિજિટલ બિઝનેસ મેનેજર'
+        : 'BharatBiz AI – Your Digital Business Manager';
+
+  const managerSubtitle =
+    language === 'hi'
+      ? 'आसान आवाज़ या टेक्स्ट कमांड से अपने व्यापार को समझें, संभालें और आगे बढ़ाएं।'
+      : language === 'gu'
+        ? 'સરળ અવાજ અથવા ટેક્સ્ટ કમાન્ડથી તમારા વ્યાપારને સમજો, સંભાળો અને આગળ વધારો.'
+        : 'Manage, understand and grow your business using simple voice or text commands.';
+
   const greetingHeading = user?.fullName
-    ? `${t('assistant.welcomeNamed')} ${user.fullName}!`
-    : t('assistant.welcomeDefault');
+    ? `${managerTitle} (${user.fullName})`
+    : managerTitle;
 
   const greetingSubtitle = businessName
-    ? `${t('assistant.businessSubtextPrefix')} ${businessName} — ${t('assistant.subtitle')}`
-    : t('assistant.title');
+    ? `${businessName} — ${managerSubtitle}`
+    : managerSubtitle;
 
   const isVoiceBusy =
     voiceState === VOICE_STATES.RECORDING ||
@@ -667,11 +699,15 @@ export function AssistantPage() {
           <Card padding="md" className="flex flex-col gap-5">
             {messages.length === 0 && !isLoading && !error ? (
               <div className="space-y-6">
+                <BusinessCapabilityCards
+                  onSelectPrompt={handleSelectPrompt}
+                  disabled={isLoading}
+                />
                 <EmptyState
                   icon={MessageSquareText}
                   title={t('assistant.emptyTitle')}
                   description={t('assistant.emptyDesc')}
-                  className="border-0 bg-warm-white py-8"
+                  className="border-0 bg-warm-white py-6"
                 />
                 <SuggestedQuestions
                   onSelectPrompt={handleSelectPrompt}

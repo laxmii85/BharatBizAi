@@ -8,6 +8,7 @@ context-aware follow-up question generation.
 from __future__ import annotations
 
 from decimal import Decimal
+import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,6 +20,7 @@ from app.db import get_db
 from app.models import Transaction, User
 from app.security import optional_business_id, optional_current_user
 from app.services.followup_service import generate_follow_up_questions
+from app.services.intent_router import detect_intents, execute_business_tools_plan
 
 router = APIRouter(prefix="/ai", tags=["Local Ollama Business Advisor"])
 
@@ -125,10 +127,12 @@ async def generate_advisor_reply(
     bid: int,
     history: Optional[list[dict]] = None,
     previous_suggestions: Optional[list[str]] = None,
+    pending_draft_id: Optional[int] = None,
 ) -> dict:
     """
-    Generate an AI answer using Ollama (with conversation history & business context)
-    and dynamically generate 3 contextual follow-up questions.
+    Central Digital Business Manager pipeline:
+    Multi-intent detection -> Tool validation & execution -> Verified DB result ->
+    Ollama natural-language explanation -> Dynamic follow-up questions.
     """
     q = (question or "").strip()
     if not q:
@@ -139,14 +143,27 @@ async def generate_advisor_reply(
         norm_lang = "en"
     lang_instruction = LANGUAGE_INSTRUCTIONS[norm_lang]
 
-    context, evidence, totals = build_business_context(db, bid)
+    tasks = await detect_intents(q, recent_history=history, has_pending_draft=bool(pending_draft_id))
+    intent_name = ", ".join(t.get("intent", "general_business_question") for t in tasks)
+    tool_result = execute_business_tools_plan(tasks, q, db, bid, pending_draft_id=pending_draft_id)
+
+    context, base_evidence, totals = build_business_context(db, bid)
+
+    if tool_result is not None:
+        tool_json = json.dumps(tool_result, ensure_ascii=False, default=str)
+        grounding_block = (
+            f"Detected intent: {intent_name}\n"
+            f"VERIFIED BACKEND TOOL RESULT (use ONLY these exact figures, do NOT invent any numbers):\n{tool_json[:2800]}"
+        )
+    else:
+        grounding_block = f"Detected intent: {intent_name}\n{context}"
 
     system_prompt = (
-        "You are BharatBiz AI, a helpful Indian small-business assistant. "
-        "Answer using only supplied business facts when available. "
-        "Distinguish sales from cash received and revenue from profit. "
-        "Keep answers concise and practical. "
-        f"{lang_instruction}\n\n{context}"
+        "You are BharatBiz AI – Digital Business Manager for Indian small businesses. "
+        "Explain the verified backend tool result clearly and concisely. "
+        "Never invent sales, expenses, stock, or balances. "
+        "Distinguish sales from cash received, revenue from profit, and receivables from payables. "
+        f"{lang_instruction}\n\n{grounding_block}"
     )
 
     messages: list[dict] = [{"role": "system", "content": system_prompt}]
@@ -159,30 +176,54 @@ async def generate_advisor_reply(
 
     try:
         answer = await ollama_chat(messages)
-        status = "ok"
+        status = tool_result.get("status", "ok") if tool_result else "ok"
     except Exception:
-        answer = _ollama_unavailable_fallback(norm_lang, bid, totals)
-        status = "ollama_unavailable"
+        if tool_result and tool_result.get("summary"):
+            answer = tool_result["summary"]
+            status = tool_result.get("status", "ok")
+        elif tool_result and tool_result.get("message"):
+            answer = tool_result["message"]
+            status = tool_result.get("status", "ok")
+        elif tool_result and tool_result.get("kpis"):
+            kpi_text = "; ".join(f"{k['label']}: {k['value']}" for k in tool_result["kpis"])
+            answer = f"Summary: {kpi_text}."
+            status = tool_result.get("status", "ok")
+        else:
+            answer = _ollama_unavailable_fallback(norm_lang, bid, totals)
+            status = "ollama_unavailable"
 
-    # Generate 3 dynamic contextual follow-up questions; never fail the main reply if this fails
     follow_up_questions: list[str] = []
-    if status == "ok" and answer:
+    if answer and status != "ollama_unavailable":
         follow_up_questions = await generate_follow_up_questions(
             user_message=q,
             assistant_response=answer,
             recent_history=history,
             previous_suggestions=previous_suggestions,
-            business_context=context,
+            business_context=grounding_block[:500],
             language=norm_lang,
         )
 
+    evidence = (tool_result.get("evidence") if tool_result else None) or base_evidence
     return {
         "success": True,
         "status": status,
+        "intent": intent_name,
         "answer": answer,
         "reply": answer,
         "language": norm_lang,
+        "kpis": tool_result.get("kpis") if tool_result else None,
+        "table": tool_result.get("table") if tool_result else None,
         "evidence": evidence,
+        "action_route": tool_result.get("action_route") if tool_result else None,
+        "action_label": tool_result.get("action_label") if tool_result else None,
+        "sources": tool_result.get("sources") if tool_result else None,
+        "invoice_preview": tool_result.get("invoice_preview") if tool_result else None,
+        "draft": tool_result.get("draft") if tool_result else None,
+        "navigation_action": tool_result.get("navigation_action") if tool_result else None,
+        "report_download_url": tool_result.get("report_download_url") if tool_result else None,
+        "pdf_download_url": tool_result.get("pdf_download_url") if tool_result else None,
+        "sections": tool_result.get("sections") if tool_result else None,
+        "requires_registration": bool(tool_result.get("requires_registration")) if tool_result else False,
         "follow_up_questions": follow_up_questions,
         "follow_ups": follow_up_questions,
     }

@@ -97,3 +97,63 @@ class ChatMessage(Base):
     __table_args__ = (
         Index("ix_chat_messages_conv_created", "conversation_id", "created_at"),
     )
+
+
+class Product(Base):
+    __tablename__ = "products"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(180), index=True)
+    sku: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    category: Mapped[str] = mapped_column(String(80), default="General")
+    unit: Mapped[str] = mapped_column(String(20), default="pcs")
+    selling_price: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+    cost_price: Mapped[Optional[float]] = mapped_column(Numeric(14, 2), nullable=True)
+    gst_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=0)
+    stock_qty: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+    low_stock_threshold: Mapped[float] = mapped_column(Numeric(14, 2), default=5)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class StockMovement(Base):
+    __tablename__ = "stock_movements"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    movement_type: Mapped[str] = mapped_column(String(20))  # in | out | adjustment
+    quantity: Mapped[float] = mapped_column(Numeric(14, 2))
+    unit_cost: Mapped[Optional[float]] = mapped_column(Numeric(14, 2), nullable=True)
+    notes: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+
+class Invoice(Base):
+    __tablename__ = "invoices"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    party_id: Mapped[Optional[int]] = mapped_column(ForeignKey("parties.id", ondelete="SET NULL"), nullable=True)
+    invoice_number: Mapped[str] = mapped_column(String(50), index=True)
+    customer_name: Mapped[str] = mapped_column(String(180))
+    customer_phone: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    invoice_date: Mapped[date] = mapped_column(Date, default=date.today, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft | issued | paid | cancelled
+    subtotal: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+    tax_amount: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+    total: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+    notes: Mapped[str] = mapped_column(String(400), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class InvoiceItem(Base):
+    __tablename__ = "invoice_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    invoice_id: Mapped[str] = mapped_column(ForeignKey("invoices.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[Optional[int]] = mapped_column(ForeignKey("products.id", ondelete="SET NULL"), nullable=True)
+    name: Mapped[str] = mapped_column(String(180))
+    quantity: Mapped[float] = mapped_column(Numeric(14, 2), default=1)
+    unit_price: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+    tax_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=0)
+    line_subtotal: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+    line_tax: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+    line_total: Mapped[float] = mapped_column(Numeric(14, 2), default=0)

@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core import settings
 from app.db import Base, engine, run_safe_migrations
 from app import models
-from app.routers import auth, parties, transactions, voice, dashboard, advisor, imports, profile, chat
+from app.routers import auth, parties, transactions, voice, dashboard, advisor, imports, profile, chat, products, invoices, insights, schemes, reports
 
 Base.metadata.create_all(bind=engine)
 run_safe_migrations()
@@ -26,6 +26,11 @@ for r in [
     imports.router,
     profile.router,
     chat.router,
+    products.router,
+    invoices.router,
+    insights.router,
+    schemes.router,
+    reports.router,
 ]:
     app.include_router(r, prefix="/api")
 @app.get("/health")
