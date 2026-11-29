@@ -1,0 +1,10 @@
+# Optional backend-only container. Ollama is expected to run on the host machine.
+services:
+  api:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    volumes:
+      - ./backend:/app

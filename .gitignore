@@ -1,6 +1,33 @@
-node_modules
-dist
-dist-ssr
-*.local
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Node / Frontend
+node_modules/
+dist/
+build/
+.vite/
+
+# Environment & Secrets
 .env
+.env.local
+.env.*.local
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs & OS
+*.log
 .DS_Store
+Thumbs.db
+
+# Extract backups
+backend_extract/
+frontend_extract/

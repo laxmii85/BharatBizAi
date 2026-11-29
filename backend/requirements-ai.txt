@@ -1,0 +1,7 @@
+-r requirements.txt
+# Local Whisper transcription. Downloads model weights on first run (~140 MB for "small").
+faster-whisper>=1.1.0
+# Required for FastAPI multipart audio file uploads
+python-multipart>=0.0.9
+# Free multilingual Text-to-Speech (Hindi, Gujarati, English)
+edge-tts>=7.0.0
