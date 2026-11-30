@@ -17,8 +17,9 @@ router = APIRouter(prefix="/schemes", tags=["Government Schemes"])
 @router.get("")
 def list_schemes(
     q: str = Query("", description="Optional keyword filter"),
+    language: str = Query("en", description="UI language code: en, hi, gu"),
     db: Session = Depends(get_db),
     u: User = Depends(optional_current_user),
 ):
     bid = optional_business_id(u, db)
-    return search_government_schemes_tool(db, bid, query=q)
+    return search_government_schemes_tool(db, bid, query=q, language=language)

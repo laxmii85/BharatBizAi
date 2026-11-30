@@ -89,7 +89,7 @@ export function TopHeader() {
           )}
           {isDemoAccount && (
             <span className="inline-flex items-center rounded-full border border-warning/30 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-warning uppercase">
-              DEMO DATA
+              {t('extra.demoData')}
             </span>
           )}
         </div>

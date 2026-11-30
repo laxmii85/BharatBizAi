@@ -22,6 +22,7 @@ import { getApiAuthToken } from '../../services/apiClient';
 export function AdvisorResponseBlock({
   advisorData,
   onSelectFollowUp,
+  onCreateGstInvoice,
   disabled = false,
 }) {
   const { t } = useTranslation();
@@ -232,7 +233,7 @@ export function AdvisorResponseBlock({
       {/* Official Government / Verified Sources */}
       {Array.isArray(sources) && sources.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border-light bg-warm-white px-3 py-2 text-xs">
-          <span className="font-semibold text-deep-teal">Verified Sources:</span>
+          <span className="font-semibold text-deep-teal">{t('extra.verifiedSources')}</span>
           {sources.map((src, idx) => (
             <a
               key={idx}
@@ -251,13 +252,23 @@ export function AdvisorResponseBlock({
       {/* Module Navigation & Report Export Actions */}
       {(actionRoute || reportDownloadUrl || pdfDownloadUrl || invoicePreview?.id) && (
         <div className="flex flex-wrap items-center gap-2">
-          {actionRoute && (
-            <Link to={actionRoute} className="inline-block">
-              <Button size="sm" variant="outline" rightIcon={ArrowRight}>
-                {actionLabel || 'Open Module'}
+          {actionRoute &&
+            (actionRoute === ROUTES.INVOICES && onCreateGstInvoice ? (
+              <Button
+                size="sm"
+                variant="outline"
+                rightIcon={ArrowRight}
+                onClick={() => onCreateGstInvoice(advisorData)}
+              >
+                {actionLabel || t('extra.createGstInvoice')}
               </Button>
-            </Link>
-          )}
+            ) : (
+              <Link to={actionRoute} className="inline-block">
+                <Button size="sm" variant="outline" rightIcon={ArrowRight}>
+                  {actionLabel || t('extra.openModule')}
+                </Button>
+              </Link>
+            ))}
           {reportDownloadUrl && (
             <Button
               size="sm"
@@ -265,7 +276,7 @@ export function AdvisorResponseBlock({
               leftIcon={Download}
               onClick={() => triggerProtectedDownload(reportDownloadUrl, 'bharatbiz_report.csv')}
             >
-              Download CSV
+              {t('extra.downloadCsv')}
             </Button>
           )}
           {pdfDownloadUrl && (
@@ -275,7 +286,7 @@ export function AdvisorResponseBlock({
               leftIcon={Download}
               onClick={() => triggerProtectedDownload(pdfDownloadUrl, 'bharatbiz_report.pdf')}
             >
-              Download PDF
+              {t('extra.downloadPdf')}
             </Button>
           )}
           {invoicePreview?.id && (
@@ -290,7 +301,7 @@ export function AdvisorResponseBlock({
                 )
               }
             >
-              Download Invoice PDF
+              {t('extra.downloadInvoicePdf')}
             </Button>
           )}
         </div>

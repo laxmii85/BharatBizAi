@@ -52,6 +52,9 @@ LANGUAGE_REMINDERS = {
 def build_business_context(db: Session, bid: int) -> tuple[str, list[dict], dict]:
     """Build grounded business summary context and evidence from recorded transactions."""
     if bid and bid > 0:
+        from app.models import Party, Product
+        from app.services.business_tools import _compute_party_balances
+
         ts = db.query(Transaction).filter_by(business_id=bid).all()
         sales = sum(
             (t.amount for t in ts if t.transaction_type in ("cash_sale", "credit_sale")),
@@ -65,15 +68,32 @@ def build_business_context(db: Session, bid: int) -> tuple[str, list[dict], dict
             (t.amount for t in ts if t.transaction_type in ("cash_purchase", "credit_purchase")),
             Decimal("0"),
         )
+        cust_balances = _compute_party_balances(db, bid, "customer")
+        supp_balances = _compute_party_balances(db, bid, "supplier")
+        total_rec = sum((b["receivable"] for b in cust_balances), Decimal("0.00"))
+        total_pay = sum((b["payable"] for b in supp_balances), Decimal("0.00"))
+        top_dues = sorted(
+            [b for b in cust_balances if b["receivable"] > 0],
+            key=lambda x: x["receivable"],
+            reverse=True,
+        )[:5]
+        top_dues_str = ", ".join(f"{b['name']}: ₹{b['receivable']:,.0f}" for b in top_dues) or "None"
+        prods = db.query(Product).filter_by(business_id=bid).all()
+        low_stock_cnt = sum(1 for p in prods if (p.stock_qty or 0) <= (p.low_stock_threshold or 5))
+
         context = (
             f"Business records summary: sales=₹{sales}; expenses=₹{expenses}; "
-            f"purchases=₹{purchases}; transaction_count={len(ts)}. "
+            f"purchases=₹{purchases}; transaction_count={len(ts)}; "
+            f"customers={len(cust_balances)}; suppliers={len(supp_balances)}; "
+            f"total_customer_receivables=₹{total_rec}; total_supplier_payables=₹{total_pay}; "
+            f"top_udhaar_customers=[{top_dues_str}]; products={len(prods)}; low_stock_products={low_stock_cnt}. "
             "Do not invent facts. If asked for unavailable detail, say it is not present in records."
         )
         evidence = [
             {"label": "Recorded sales", "detail": str(sales), "value": str(sales)},
             {"label": "Recorded expenses", "detail": str(expenses), "value": str(expenses)},
             {"label": "Recorded purchases", "detail": str(purchases), "value": str(purchases)},
+            {"label": "Customer receivables", "detail": str(total_rec), "value": str(total_rec)},
         ]
         totals = {"sales": sales, "expenses": expenses, "purchases": purchases}
         return context, evidence, totals
@@ -126,6 +146,30 @@ def _ollama_unavailable_fallback(lang: str, bid: int, totals: dict) -> str:
     )
 
 
+_HINGLISH_MARKERS = (
+    "kya", "hai", "hain", "bhai", "baki", "baaki", "udhaar", "udhar", "kitna", "kitni",
+    "kaise", "kab", "mera", "meri", "mere", "uska", "uski", "usne", "batao", "bataiye",
+    "kharcha", "bikri", "becha", "kharida", "diya", "diye", "liya", "mila", "rupaye",
+    "che", "ketlu", "ketli", "shun", "kyare", "tamne", "mane", "vechan", "khata",
+)
+
+
+def _infer_response_language(q: str, fallback_lang: str) -> str:
+    if any("\u0A80" <= ch <= "\u0AFF" for ch in q):
+        return "gu"
+    if any("\u0900" <= ch <= "\u097F" for ch in q):
+        return "hi"
+    low = f" {q.casefold()} "
+    if any(f" {m} " in low for m in _HINGLISH_MARKERS):
+        fb = (fallback_lang or "hi").lower().split("-")[0]
+        return fb if fb in ("hi", "gu") else "hi"
+    # Pure ASCII English text without Hinglish/Gujlish markers -> reply in English
+    if q.isascii() and any(ch.isalpha() for ch in q):
+        return "en"
+    fb = (fallback_lang or "en").lower().split("-")[0]
+    return fb if fb in LANGUAGE_INSTRUCTIONS else "en"
+
+
 async def generate_advisor_reply(
     question: str,
     lang: str,
@@ -134,24 +178,49 @@ async def generate_advisor_reply(
     history: Optional[list[dict]] = None,
     previous_suggestions: Optional[list[str]] = None,
     pending_draft_id: Optional[int] = None,
+    module_context: Optional[str] = None,
 ) -> dict:
     """
     Central Digital Business Manager pipeline:
     Multi-intent detection -> Tool validation & execution -> Verified DB result ->
-    Ollama natural-language explanation -> Dynamic follow-up questions.
+    Gemini natural-language explanation -> Dynamic follow-up questions.
     """
     q = (question or "").strip()
     if not q:
         raise HTTPException(422, "Question cannot be empty.")
 
-    norm_lang = (lang or "en").lower().split("-")[0]
-    if norm_lang not in LANGUAGE_INSTRUCTIONS:
-        norm_lang = "en"
+    norm_lang = _infer_response_language(q, lang)
     lang_instruction = LANGUAGE_INSTRUCTIONS[norm_lang]
 
     tasks = await detect_intents(q, recent_history=history, has_pending_draft=bool(pending_draft_id))
     intent_name = ", ".join(t.get("intent", "general_business_question") for t in tasks)
     tool_result = execute_business_tools_plan(tasks, q, db, bid, pending_draft_id=pending_draft_id)
+
+    # If the user asked a general question from a specific module (e.g. /app/schemes),
+    # ground the response in that module's live data automatically.
+    if tool_result is None and module_context:
+        mod = module_context.strip().lower()
+        fallback_intent_map = {
+            "schemes": "scheme_information",
+            "products": "inventory_report",
+            "khata": "customer_outstanding",
+            "customers": "customer_outstanding",
+            "suppliers": "supplier_outstanding",
+            "invoices": "invoice_history",
+            "transactions": "latest_sales",
+            "dashboard": "business_summary",
+            "insights": "business_summary",
+        }
+        mapped_intent = fallback_intent_map.get(mod)
+        if mapped_intent:
+            tool_result = execute_business_tools_plan(
+                [{"intent": mapped_intent, "language": norm_lang, "period": "month"}],
+                q,
+                db,
+                bid,
+                pending_draft_id=pending_draft_id,
+            )
+            intent_name = mapped_intent
 
     context, base_evidence, totals = build_business_context(db, bid)
 
@@ -205,7 +274,7 @@ async def generate_advisor_reply(
             assistant_response=answer,
             recent_history=history,
             previous_suggestions=previous_suggestions,
-            business_context=grounding_block[:500],
+            business_context=grounding_block[:900],
             language=norm_lang,
         )
 

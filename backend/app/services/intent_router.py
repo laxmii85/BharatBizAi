@@ -15,12 +15,12 @@ import logging
 import re
 from typing import Any, Optional
 
-import httpx
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
+from app.ai import ollama_json
 from app.core import settings
-from app.services import business_tools
+from app.services import bi_retrieval, business_tools
 from app.services.nlu_helpers import (
     PRODUCT_ALIAS_GROUPS,
     normalize_multilingual_numbers,
@@ -32,24 +32,50 @@ VALID_INTENTS = {
     # Customer & Khata
     "create_customer",
     "update_customer",
+    "customer_search",
+    "customer_profile",
+    "customer_last_sale",
+    "customer_sales_history",
+    "customer_purchase_history",
     "customer_outstanding",
     "customer_balance",
     "customer_ledger",
     "customer_payment",
+    "customer_payment_history",
+    "customer_top_products",
+    "inactive_customers",
+    "customer_comparison",
     "record_customer_payment",
     "credit_sale",
     "record_credit_sale",
     # Supplier & Purchase
     "create_supplier",
+    "update_supplier",
+    "supplier_search",
+    "supplier_profile",
+    "supplier_last_purchase",
+    "supplier_purchase_history",
     "supplier_outstanding",
     "supplier_balance",
     "supplier_payment",
+    "supplier_payment_history",
+    "supplier_comparison",
     "cash_purchase",
     "credit_purchase",
+    "daily_purchases",
+    "monthly_purchases",
+    "purchase_history",
+    "purchases_by_supplier",
+    "purchase_by_product",
     # Transactions & Expenses
     "cash_sale",
     "expense",
+    "create_expense",
     "record_expense",
+    "daily_expenses",
+    "monthly_expenses",
+    "expense_category_breakdown",
+    "expense_history",
     "sales_return",
     "purchase_return",
     # Inventory
@@ -58,21 +84,50 @@ VALID_INTENTS = {
     "stock_in",
     "stock_out",
     "stock_adjustment",
+    "current_stock",
+    "low_stock_products",
     "low_stock_report",
     "low_stock_analysis",
+    "out_of_stock_products",
+    "stock_movement_history",
+    "product_price_lookup",
+    "inventory_valuation",
+    "slow_moving_products",
     "inventory_report",
     "inventory_lookup",
+    # Payment & Khata
+    "total_receivables",
+    "total_payables",
+    "overdue_customers",
+    "overdue_suppliers",
     # Invoice
     "create_invoice",
+    "update_invoice",
     "invoice_creation",
     "invoice_status",
+    "latest_invoice",
+    "customer_invoices",
+    "unpaid_invoices",
+    "invoice_history",
+    "invoice_lookup",
     "customer_invoice_history",
     # Business Analytics
+    "daily_sales",
+    "weekly_sales",
+    "monthly_sales",
+    "sales_history",
+    "sales_by_customer",
+    "sales_by_product",
+    "latest_sales",
+    "sales_comparison",
     "sales_analytics",
     "expense_analytics",
+    "expense_analysis",
     "purchase_analytics",
     "profit_analytics",
     "profit_analysis",
+    "revenue_analysis",
+    "cash_flow",
     "business_summary",
     "daily_briefing",
     "top_selling_products",
@@ -260,10 +315,11 @@ def _extract_items_heuristic(norm_text: str) -> list[dict]:
 
 def _extract_party_heuristic(text: str) -> Optional[str]:
     patterns = [
-        r"([A-Za-z\u0900-\u097F\u0A80-\u0AFF]+(?:\s+[A-Za-z\u0900-\u097F\u0A80-\u0AFF]+)?)\s*(?:ને|को|से|પાસેથી|to|from)\b",
-        r"(?:to|from)\s+([A-Za-z]+(?:\s+[A-Za-z]+)?)",
+        r"([A-Za-z\u0900-\u097F\u0A80-\u0AFF]+(?:\s+[A-Za-z\u0900-\u097F\u0A80-\u0AFF]+)?)\s+(?:ko|ne|se|ki|ke|ka|to|from)(?=\s|$|[.,?!])",
+        r"([A-Za-z\u0900-\u097F\u0A80-\u0AFF]+(?:\s+[A-Za-z\u0900-\u097F\u0A80-\u0AFF]+)?)\s*(?:ને|કો|ની|ના|નું|को|से|की|के|का|પાસેથી)(?=\s|$|[.,?!])",
+        r"(?:to|from|about)\s+([A-Za-z]+(?:\s+[A-Za-z]+)?)",
     ]
-    skip = {"મેં", "मैंने", "i", "we", "me", "आज", "આજ", "today", "transport", "ट्रांसपोर्ट"}
+    skip = {"મેં", "मैंने", "i", "we", "me", "आज", "આજ", "today", "transport", "ट्रांसपोर्ट", "last", "uska", "uski", "usne", "mere", "मेरे", "મારા"}
     for pat in patterns:
         m = re.search(pat, text, re.IGNORECASE)
         if m:
@@ -301,7 +357,7 @@ def _fallback_single_intent(text: str, has_pending_draft: bool = False) -> dict:
     elif any(w in low for w in ("week", "hafte", "हफ्ते", "અઠવાડિયા")):
         period = "week"
 
-    if any(w in low for w in ("briefing", "ब्रीफिंग", "બ્રીફिंग")):
+    if any(w in low for w in ("briefing", "ब्रीफिंग", "બ્રીફिंग", "analyze", "analyse", "analysis", "विश्लेषण", "વિશ્લેષણ", "overview", "overall")):
         return {"intent": "business_summary", "period": "today", "language": lang}
 
     if len(low.split()) <= 5 and not any(w in low for w in ("low stock", "list", "report", "बकाया", "बिक्री", "खर्च")) and any(w in low for w in ("खोलो", "दिखाओ", "open ", "go to", "जाओ", "ખોલો")):
@@ -338,16 +394,35 @@ def _fallback_single_intent(text: str, has_pending_draft: bool = False) -> dict:
     if any(w in low for w in ("profit", "मुनाफा", "નફો", "margin")):
         return {"intent": "profit_analytics", "period": period, "language": lang}
 
-    # Read-only analytics questions
-    is_question = "?" in low or any(w in low for w in ("कितनी", "कितना", "કેટલું", "કેટલી", "how much", "what is", "total"))
+    # Read-only BI & analytics questions
+    is_question = "?" in low or any(
+        w in low for w in ("कितनी", "कितना", "क्या", "कब", "કેટલું", "કેટલી", "શું", "ક્યારે", "how much", "what ", "when ", "which ", "last ", "total", "list", "show")
+    )
     if is_question:
-        if any(w in low for w in ("baaki", "bakaya", "बकाया", "बाकी", "owes", "બાકી", "लेजर", "ledger")):
+        if any(w in low for w in ("last", "पिछली", "पिछले", "છેલ્લે", "છેલ્લી")):
+            if any(w in low for w in ("payment", "पेमेंट", "भुगतान", "ચુકવણી", "પૈસા")):
+                return {"intent": "customer_payment_history", "party_name": party_name, "period": period, "language": lang}
+            if any(w in low for w in ("sell", "sold", "बेचा", "બેચા", "વેચ્યું", "वेच", "sale", "समान", "सामान")):
+                return {"intent": "customer_last_sale", "party_name": party_name, "period": period, "language": lang}
+            if any(w in low for w in ("purchase", "खरीद", "ખરીદ")):
+                return {"intent": "supplier_last_purchase", "party_name": party_name, "period": period, "language": lang}
+        if any(w in low for w in ("unpaid", "pending invoice", "બિલ બાકી", "बाकी बिल")):
+            return {"intent": "unpaid_invoices", "party_name": party_name, "period": period, "language": lang}
+        if any(w in low for w in ("invoice", "बिल", "બિલ")) and any(w in low for w in ("history", "list", "latest", "status", "दिखाओ", "બતાવો")):
+            return {"intent": "customer_invoices" if party_name else "invoice_history", "party_name": party_name, "period": period, "language": lang}
+        if any(w in low for w in ("baaki", "bakaya", "baki", "बकाया", "बाकी", "owes", "બાકી", "लेजर", "ledger")):
             if any(w in low for w in ("supplier", "सप्लायर", "વેપારી")):
                 return {"intent": "supplier_outstanding", "party_name": party_name, "period": period, "language": lang}
             return {"intent": "customer_outstanding", "party_name": party_name, "period": period, "language": lang}
+        if any(w in low for w in ("payment", "पेमेंट", "भुगतान", "ચુકવણી")) and party_name:
+            return {"intent": "customer_payment_history", "party_name": party_name, "period": period, "language": lang}
         if any(w in low for w in ("expense", "खर्च", "ખર્ચ", "kharcha")):
             return {"intent": "expense_analytics", "period": period, "language": lang}
-        if any(w in low for w in ("sale", "sales", "बिक्री", "વેચાણ", "vechan")):
+        if any(w in low for w in ("purchase", "खरीद", "ખરીદ")):
+            return {"intent": "purchase_history", "party_name": party_name, "period": period, "language": lang}
+        if any(w in low for w in ("sale", "sales", "बिक्री", "વેચાણ", "vechan", "sell")):
+            if party_name:
+                return {"intent": "customer_sales_history", "party_name": party_name, "period": period, "language": lang}
             return {"intent": "sales_analytics", "period": period, "language": lang}
 
     # Action intents: Credit Sale
@@ -417,6 +492,9 @@ def _fallback_single_intent(text: str, has_pending_draft: bool = False) -> dict:
     if any(w in low for w in ("baaki", "bakaya", "बकाया", "बाकी", "owes", "બાકી", "लेजर", "ledger")):
         return {"intent": "customer_outstanding", "party_name": party_name, "period": period, "language": lang}
 
+    if party_name and any(w in low for w in ("detail", "details", "डिटेल", "डिटेलिंग", "माहिती", "વિગત", "बताइए", "बताओ", "batao", "tell me", "about", "profile", "record", "डेटाबेस")):
+        return {"intent": "customer_profile", "party_name": party_name, "period": period, "language": lang}
+
     if any(w in low for w in ("grow", "बढ़", "વધાર", "recommend", "advice", "improve")):
         return {"intent": "business_advice", "period": period, "language": lang}
 
@@ -458,6 +536,28 @@ def _validate_tasks(raw_tasks: list[Any]) -> list[dict]:
     return validated[:4]
 
 
+_PRONOUN_CUES = (
+    "uska", "uski", "usne", "unke", "unka", "unhone", "his", "her", "their", "them",
+    "उसका", "उसकी", "उसने", "उनका", "उनकी", "उन्होंने",
+    "તેમનું", "તેમને", "તેણે", "એનું", "એમને", "એણે",
+)
+
+
+def _resolve_party_from_history(text: str, recent_history: Optional[list[dict]]) -> Optional[str]:
+    low = (text or "").casefold()
+    if not any(p in low for p in _PRONOUN_CUES):
+        return None
+    for msg in reversed(recent_history or []):
+        content = str(msg.get("content") or "")
+        cand = _extract_party_heuristic(content)
+        if cand:
+            return cand
+        m = re.search(r"(?:Customer|Supplier|Party)\s*:\s*([A-Za-z\u0900-\u097F\u0A80-\u0AFF\s]{2,40})", content)
+        if m:
+            return m.group(1).strip()
+    return None
+
+
 async def detect_intents(
     text: str,
     recent_history: Optional[list[dict]] = None,
@@ -465,6 +565,11 @@ async def detect_intents(
 ) -> list[dict]:
     """Detect structured intents & entities via fast deterministic rules or Ollama JSON."""
     fast_tasks = _fallback_multi_intent_detect(text, has_pending_draft=has_pending_draft)
+    history_party = _resolve_party_from_history(text, recent_history)
+    if history_party:
+        for t in fast_tasks:
+            if not t.get("party_name"):
+                t["party_name"] = history_party
 
     # Fast-path only for unambiguous non-entity read-only / confirm / cancel / nav commands
     unambiguous_fast = {
@@ -482,8 +587,27 @@ async def detect_intents(
         "government_scheme_lookup",
         "business_report",
         "gst_calculation",
+        "sales_analytics",
+        "expense_analytics",
+        "profit_analytics",
+        "purchase_history",
+        "latest_sales",
     }
-    if all(t.get("intent") in unambiguous_fast for t in fast_tasks):
+    entity_fast = {
+        "customer_profile",
+        "customer_last_sale",
+        "customer_sales_history",
+        "customer_payment_history",
+        "customer_outstanding",
+        "supplier_outstanding",
+        "supplier_last_purchase",
+    }
+    if all(
+        t.get("intent") in unambiguous_fast
+        or (t.get("intent") in entity_fast and t.get("party_name"))
+        or (t.get("intent") == "inventory_report" and t.get("product_name"))
+        for t in fast_tasks
+    ):
         return fast_tasks
 
     # For transactions, entity lookups, or open queries, run structured Ollama JSON extraction
@@ -499,27 +623,9 @@ async def detect_intents(
         else f"{extra}User message:\n{text}"
     )
 
-    payload = {
-        "model": settings.OLLAMA_MODEL,
-        "stream": False,
-        "format": "json",
-        "options": {"temperature": 0.1},
-        "messages": [
-            {"role": "system", "content": INTENT_SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt},
-        ],
-    }
-
     try:
         timeout = min(float(settings.OLLAMA_TIMEOUT), 22.0)
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(
-                f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/chat",
-                json=payload,
-            )
-            resp.raise_for_status()
-            raw = resp.json().get("message", {}).get("content", "")
-        parsed = json.loads(raw)
+        parsed = await ollama_json(INTENT_SYSTEM_PROMPT, user_prompt, timeout=timeout)
         raw_tasks = parsed.get("tasks") if isinstance(parsed.get("tasks"), list) else [parsed]
         valid_tasks = _validate_tasks(raw_tasks)
         if valid_tasks:
@@ -552,15 +658,32 @@ def _execute_single_task(
     amount = intent_data.get("amount")
     lang = intent_data.get("language") or _detect_lang(user_text)
 
-    if intent in ("sales_analytics", "purchase_analytics"):
-        return business_tools.get_sales_summary(db, bid, period=period)
-    if intent == "expense_analytics":
-        return business_tools.get_expense_summary(db, bid, period=period)
-    if intent in ("profit_analytics", "profit_analysis"):
+    if intent in ("sales_analytics", "daily_sales", "weekly_sales", "monthly_sales", "revenue_analysis"):
+        eff_period = "today" if intent == "daily_sales" else ("week" if intent == "weekly_sales" else ("month" if intent == "monthly_sales" else period))
+        return business_tools.get_sales_summary(db, bid, period=eff_period)
+    if intent in ("latest_sales", "sales_history", "sales_by_product", "sales_comparison"):
+        return bi_retrieval.get_latest_sales_tool(db, bid, lang=lang)
+    if intent in ("purchase_analytics", "daily_purchases", "monthly_purchases", "purchase_history", "purchase_by_product"):
+        eff_period = "today" if intent == "daily_purchases" else period
+        return bi_retrieval.get_purchase_summary_tool(db, bid, period=eff_period, lang=lang)
+    if intent in ("expense_analytics", "expense_analysis", "daily_expenses", "monthly_expenses", "expense_category_breakdown", "expense_history"):
+        eff_period = "today" if intent == "daily_expenses" else period
+        return business_tools.get_expense_summary(db, bid, period=eff_period)
+    if intent in ("profit_analytics", "profit_analysis", "cash_flow"):
         return business_tools.get_profit_summary(db, bid, period=period)
-    if intent in ("customer_outstanding", "customer_balance", "customer_ledger", "customer_performance"):
+    if intent == "customer_last_sale":
+        return bi_retrieval.get_customer_last_sale(db, bid, party_name=party_name, lang=lang)
+    if intent in ("customer_sales_history", "customer_purchase_history", "sales_by_customer"):
+        return bi_retrieval.get_customer_sales_history(db, bid, party_name=party_name, period=period, lang=lang)
+    if intent == "customer_payment_history":
+        return bi_retrieval.get_customer_payment_history(db, bid, party_name=party_name, lang=lang)
+    if intent in ("customer_profile", "customer_search", "supplier_profile", "supplier_search"):
+        return bi_retrieval.get_party_full_details(db, bid, party_name=party_name, lang=lang)
+    if intent in ("customer_outstanding", "customer_balance", "customer_ledger", "customer_performance", "total_receivables", "overdue_customers", "customer_top_products", "inactive_customers", "customer_comparison"):
         return business_tools.get_customer_balance(db, bid, party_name=party_name)
-    if intent in ("supplier_outstanding", "supplier_balance"):
+    if intent in ("supplier_last_purchase", "supplier_purchase_history", "purchases_by_supplier"):
+        return bi_retrieval.get_supplier_last_purchase(db, bid, party_name=party_name, lang=lang)
+    if intent in ("supplier_outstanding", "supplier_balance", "supplier_payment_history", "supplier_comparison", "total_payables", "overdue_suppliers"):
         return business_tools.get_supplier_balance(db, bid, party_name=party_name)
 
     if intent == "clarify_direction":
@@ -606,12 +729,15 @@ def _execute_single_task(
     if intent == "cancel_pending_draft" and pending_draft_id:
         return {"tool": "cancel_pending_draft", "status": "cancel_requested", "draft_id": pending_draft_id}
 
-    if intent in ("inventory_report", "inventory_lookup"):
+    if intent in ("inventory_report", "inventory_lookup", "current_stock", "product_price_lookup", "inventory_valuation"):
         pname = product_name or (items[0]["product_name"] if items else None)
         return business_tools.get_inventory_summary(db, bid, product_name=pname)
-    if intent in ("low_stock_report", "low_stock_analysis"):
+    if intent == "stock_movement_history":
+        pname = product_name or (items[0]["product_name"] if items else None)
+        return bi_retrieval.get_stock_movement_history_tool(db, bid, product_name=pname, lang=lang)
+    if intent in ("low_stock_report", "low_stock_analysis", "low_stock_products", "out_of_stock_products"):
         return business_tools.get_low_stock_products(db, bid)
-    if intent in ("top_selling_products", "product_performance"):
+    if intent in ("top_selling_products", "product_performance", "slow_moving_products"):
         return business_tools.get_product_performance(db, bid)
 
     if intent in ("create_invoice", "invoice_creation"):
@@ -666,8 +792,14 @@ def _execute_single_task(
         return business_tools.create_inventory_draft_tool(
             db, bid, movement_type=mv, product_name=pname, quantity=qty, unit=unit, reason=user_text, lang=lang
         )
-    if intent in ("invoice_status", "customer_invoice_history", "invoice_lookup"):
-        return business_tools.resolve_navigation_action("invoices")
+    if intent in ("invoice_status", "customer_invoice_history", "invoice_lookup", "latest_invoice", "customer_invoices", "unpaid_invoices", "invoice_history"):
+        return bi_retrieval.get_invoice_history_tool(
+            db,
+            bid,
+            customer_name=party_name,
+            unpaid_only=(intent == "unpaid_invoices"),
+            lang=lang,
+        )
 
     return None
 

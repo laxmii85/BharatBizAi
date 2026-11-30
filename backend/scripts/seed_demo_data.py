@@ -319,9 +319,20 @@ def seed_demo(reset: bool = False) -> None:
         add_tx(14, "customer_payment", Decimal("1000.00"), "UPI payment from Mohan Patel [DEMO]", customers["Mohan Patel"])
         add_tx(4, "customer_payment", Decimal("500.00"), "Cash payment from Mohan Patel [DEMO]", customers["Mohan Patel"])
 
-        # Suresh Mehta: Credit sale 1200, Payment 1200 -> Remaining 0
+        # Suresh Mehta: Credit sale 1200 + fresh 650, Payment 1200 -> Remaining 650
         add_tx(15, "credit_sale", Decimal("1200.00"), "Snacks & beverages on credit [DEMO]", customers["Suresh Mehta"])
         add_tx(5, "customer_payment", Decimal("1200.00"), "Full settlement from Suresh Mehta [DEMO]", customers["Suresh Mehta"])
+        add_tx(2, "credit_sale", Decimal("650.00"), "5 kg Aashirvaad Atta & 2 kg Sugar on credit [DEMO]", customers["Suresh Mehta"])
+
+        # Additional real-world grocery udhaar entries across customers
+        add_tx(3, "credit_sale", Decimal("480.00"), "2 kg Potato, 3 kg Onion & 1 kg Toor Dal on credit [DEMO]", customers["Hitesh Patel"])
+        add_tx(1, "credit_sale", Decimal("720.00"), "Daily Amul Milk, Butter & Bread weekly khata [DEMO]", customers["Rahul Mehta"])
+        add_tx(4, "credit_sale", Decimal("1150.00"), "5 Ltr Groundnut Oil & Tea Powder on credit [DEMO]", customers["Jayesh Parmar"])
+        add_tx(2, "customer_payment", Decimal("400.00"), "Partial GPay UPI received from Jayesh Parmar [DEMO]", customers["Jayesh Parmar"])
+        add_tx(2, "credit_sale", Decimal("940.00"), "Monthly Pulses, Rice & Masala kit on credit [DEMO]", customers["Priya Desai"])
+        add_tx(3, "credit_sale", Decimal("1380.00"), "Festival Sweets, Biscuits & Cold Drinks bulk udhaar [DEMO]", customers["Krunal Shah"])
+        add_tx(1, "customer_payment", Decimal("500.00"), "Cash advance from Krunal Shah [DEMO]", customers["Krunal Shah"])
+        add_tx(2, "credit_sale", Decimal("560.00"), "Detergent, Bath Soap & Household items on credit [DEMO]", customers["Tushar Patel"])
 
         # Additional customer credit sales & payments (mix of overdue, partial, zero)
         cust_list = list(customers.values())

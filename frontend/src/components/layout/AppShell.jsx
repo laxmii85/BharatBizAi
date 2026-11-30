@@ -2,6 +2,7 @@ import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { TopHeader } from './TopHeader';
 import { MobileNav } from './MobileNav';
+import { GlobalVoiceButton } from './GlobalVoiceButton';
 import { ToastContainer } from '../common/Toast';
 import { BusinessProfileModal } from '../profile';
 
@@ -22,6 +23,7 @@ export function AppShell() {
       </div>
 
       <MobileNav />
+      <GlobalVoiceButton />
       <BusinessProfileModal />
       <ToastContainer />
     </div>

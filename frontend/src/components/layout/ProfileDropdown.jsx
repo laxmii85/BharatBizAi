@@ -147,7 +147,7 @@ export function ProfileDropdown() {
             {businesses.length > 1 && (
               <div className="mt-3 border-t border-border-light pt-2.5">
                 <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                  Switch Business
+                  {t('extra.switchBusiness')}
                 </p>
                 <div className="max-h-32 space-y-1 overflow-y-auto">
                   {businesses.map((biz) => {

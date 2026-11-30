@@ -21,6 +21,7 @@ export function MessageBubble({
   onConfirmDraft,
   onCancelDraft,
   onSelectFollowUp,
+  onCreateGstInvoice,
 }) {
   const { t } = useTranslation();
   const isUser = message.sender === 'user';
@@ -67,18 +68,18 @@ export function MessageBubble({
               type="button"
               onClick={() => onPlayAudio(message)}
               className="inline-flex items-center gap-1 rounded-lg border border-border-light bg-warm-white px-2 py-0.5 text-xs font-medium text-deep-teal hover:bg-soft-mint/60 cursor-pointer transition-colors"
-              aria-label={isPlayingAudio ? 'Stop audio' : 'Listen to response'}
-              title={isPlayingAudio ? 'Stop audio' : 'Listen'}
+              aria-label={isPlayingAudio ? t('extra.stopVoice') : t('extra.listen')}
+              title={isPlayingAudio ? t('extra.stopVoice') : t('extra.listen')}
             >
               {isPlayingAudio ? (
                 <>
                   <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-                  <span>Stop</span>
+                  <span>{t('extra.stop')}</span>
                 </>
               ) : (
                 <>
                   <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Listen</span>
+                  <span>{t('extra.listen')}</span>
                 </>
               )}
             </button>
@@ -104,6 +105,7 @@ export function MessageBubble({
           <AdvisorResponseBlock
             advisorData={message.advisorData}
             onSelectFollowUp={onSelectFollowUp}
+            onCreateGstInvoice={onCreateGstInvoice}
             disabled={isLoading}
           />
         )}

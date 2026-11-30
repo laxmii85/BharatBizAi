@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   Ban,
   CheckCircle2,
   Clock,
+  Download,
+  ExternalLink,
   FileText,
   Package,
   Plus,
@@ -14,14 +17,16 @@ import {
 } from 'lucide-react';
 import { Button, Input } from '../common';
 import apiClient from '../../services/apiClient';
+import { ROUTES } from '../../utils/constants';
+import { useTranslation } from '../../i18n/useTranslation';
 import { cn } from '../../utils/cn';
 
 const FORM_META = {
-  customer: { title: 'Add Customer Form', icon: UserPlus },
-  supplier: { title: 'Add Supplier Form', icon: Truck },
-  product: { title: 'Add Product Form', icon: Package },
-  inventory: { title: 'Inventory Stock Movement', icon: Warehouse },
-  invoice: { title: 'Invoice Draft Form', icon: FileText },
+  customer: { icon: UserPlus },
+  supplier: { icon: Truck },
+  product: { icon: Package },
+  inventory: { icon: Warehouse },
+  invoice: { icon: FileText },
 };
 
 /**
@@ -35,6 +40,7 @@ export function DynamicActionFormCard({
   onConfirmSave,
   onCancelDraft,
 }) {
+  const { t } = useTranslation();
   const [products, setProducts] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -98,7 +104,26 @@ export function DynamicActionFormCard({
       return Boolean(draft.product_id) && Number(draft.quantity) > 0;
     }
     if (formType === 'invoice') {
-      return (
+      const handleDownloadInvoicePdf = async () => {
+    if (!draft.savedInvoiceId) return;
+    try {
+      const res = await apiClient.get(`/invoices/${draft.savedInvoiceId}/pdf`, {
+        responseType: 'blob',
+      });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${draft.savedInvoiceNumber || 'gst-invoice'}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore PDF download error
+    }
+  };
+
+  return (
         Boolean((draft.customer_name || '').trim()) &&
         Array.isArray(draft.items) &&
         draft.items.length > 0 &&
@@ -111,7 +136,7 @@ export function DynamicActionFormCard({
   const handleConfirm = async () => {
     if (isReadOnly || isSaving) return;
     if (!validate()) {
-      handleChange('errorMessage', 'Please fill in all required fields with valid values.');
+      handleChange('errorMessage', t('dynamicForm.validationError'));
       return;
     }
     setIsSaving(true);
@@ -138,6 +163,25 @@ export function DynamicActionFormCard({
     { subtotal: 0, tax: 0, total: 0 }
   );
 
+  const handleDownloadInvoicePdf = async () => {
+    if (!draft.savedInvoiceId) return;
+    try {
+      const res = await apiClient.get(`/invoices/${draft.savedInvoiceId}/pdf`, {
+        responseType: 'blob',
+      });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${draft.savedInvoiceNumber || 'gst-invoice'}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore PDF download error
+    }
+  };
+
   return (
     <div
       className={cn(
@@ -153,28 +197,28 @@ export function DynamicActionFormCard({
           <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-soft-mint text-primary">
             <Icon className="h-4 w-4" aria-hidden="true" />
           </div>
-          <span className="text-sm font-bold text-text-primary">{meta.title}</span>
+          <span className="text-sm font-bold text-text-primary">{t(`dynamicForm.titles.${formType}`)}</span>
         </div>
 
         {isSaved ? (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-soft-mint px-3 py-1 text-xs font-bold text-success">
             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-            Saved
+            {t('dynamicForm.savedBadge')}
           </span>
         ) : isCancelled ? (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-200 px-3 py-1 text-xs font-bold text-text-secondary">
             <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-            Cancelled
+            {t('dynamicForm.cancelledBadge')}
           </span>
         ) : isFailed ? (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-xs font-bold text-error">
             <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
-            Failed
+            {t('dynamicForm.failedBadge')}
           </span>
         ) : (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-ai-accent px-3 py-1 text-xs font-bold text-deep-teal">
             <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-            {isSaving ? 'Saving...' : 'Pending Confirmation'}
+            {isSaving ? t('dynamicForm.saving') : t('dynamicForm.draftBadge')}
           </span>
         )}
       </div>
@@ -192,20 +236,20 @@ export function DynamicActionFormCard({
       {(formType === 'customer' || formType === 'supplier') && (
         <div className="grid gap-3 sm:grid-cols-2">
           <Input
-            label={formType === 'supplier' ? 'Supplier Name *' : 'Customer Name *'}
+            label={t('dynamicForm.nameLabel')}
             value={draft.name || ''}
             disabled={isReadOnly}
             onChange={(e) => handleChange('name', e.target.value)}
           />
           <Input
-            label="Mobile Number"
+            label={t('dynamicForm.phoneLabel')}
             value={draft.phone || ''}
             disabled={isReadOnly}
             onChange={(e) => handleChange('phone', e.target.value)}
           />
           <div className="sm:col-span-2">
             <Input
-              label="Notes / Address"
+              label={t('dynamicForm.addressLabel')}
               value={draft.notes || ''}
               disabled={isReadOnly}
               onChange={(e) => handleChange('notes', e.target.value)}
@@ -217,53 +261,53 @@ export function DynamicActionFormCard({
       {formType === 'product' && (
         <div className="grid gap-3 sm:grid-cols-2">
           <Input
-            label="Product Name *"
+            label={t('dynamicForm.productNameLabel')}
             value={draft.name || ''}
             disabled={isReadOnly}
             onChange={(e) => handleChange('name', e.target.value)}
           />
           <Input
-            label="Category"
+            label={t('dynamicForm.categoryLabel')}
             value={draft.category || 'General'}
             disabled={isReadOnly}
             onChange={(e) => handleChange('category', e.target.value)}
           />
           <Input
-            label="Selling Price (₹)"
+            label={t('dynamicForm.sellingPriceLabel')}
             type="number"
             value={draft.selling_price ?? ''}
             disabled={isReadOnly}
             onChange={(e) => handleChange('selling_price', e.target.value)}
           />
           <Input
-            label="Cost Price (₹)"
+            label={t('dynamicForm.costPriceLabel')}
             type="number"
             value={draft.cost_price ?? ''}
             disabled={isReadOnly}
             onChange={(e) => handleChange('cost_price', e.target.value)}
           />
           <Input
-            label="Opening Stock"
+            label={t('dynamicForm.openingStockLabel')}
             type="number"
             value={draft.stock_qty ?? '0'}
             disabled={isReadOnly}
             onChange={(e) => handleChange('stock_qty', e.target.value)}
           />
           <Input
-            label="Unit (kg, pcs, ltr)"
+            label={t('dynamicForm.unitLabel')}
             value={draft.unit || 'pcs'}
             disabled={isReadOnly}
             onChange={(e) => handleChange('unit', e.target.value)}
           />
           <Input
-            label="GST Rate (%)"
+            label={t('dynamicForm.gstRateLabel')}
             type="number"
             value={draft.gst_rate ?? '0'}
             disabled={isReadOnly}
             onChange={(e) => handleChange('gst_rate', e.target.value)}
           />
           <Input
-            label="Low-Stock Threshold"
+            label={t('dynamicForm.lowStockThresholdLabel')}
             type="number"
             value={draft.low_stock_threshold ?? '5'}
             disabled={isReadOnly}
@@ -275,7 +319,7 @@ export function DynamicActionFormCard({
       {formType === 'inventory' && (
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
-            <label className="text-sm font-semibold text-text-primary">Product *</label>
+            <label className="text-sm font-semibold text-text-primary">{t('dynamicForm.productLabel')}</label>
             {products.length > 0 ? (
               <select
                 value={draft.product_id || ''}
@@ -291,7 +335,7 @@ export function DynamicActionFormCard({
                 }}
                 className="min-h-11 rounded-xl border border-border-light bg-surface px-3 py-2 text-sm text-text-primary"
               >
-                <option value="">Select product...</option>
+                <option value="">{t('dynamicForm.selectProduct')}</option>
                 {products.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} ({p.stock_qty} {p.unit})
@@ -307,27 +351,27 @@ export function DynamicActionFormCard({
             )}
           </div>
           <div className="flex flex-col gap-1.5">
-            <label className="text-sm font-semibold text-text-primary">Movement Type</label>
+            <label className="text-sm font-semibold text-text-primary">{t('dynamicForm.movementTypeLabel')}</label>
             <select
               value={draft.movement_type || 'adjustment'}
               disabled={isReadOnly}
               onChange={(e) => handleChange('movement_type', e.target.value)}
               className="min-h-11 rounded-xl border border-border-light bg-surface px-3 py-2 text-sm text-text-primary"
             >
-              <option value="in">Stock In (+)</option>
-              <option value="out">Stock Out (-)</option>
-              <option value="adjustment">Set Exact Stock</option>
+              <option value="in">{t('dynamicForm.stockIn')}</option>
+              <option value="out">{t('dynamicForm.stockOut')}</option>
+              <option value="adjustment">{t('dynamicForm.setExactStock')}</option>
             </select>
           </div>
           <Input
-            label={`Quantity (${draft.unit || 'pcs'}) *`}
+            label={`${t('dynamicForm.quantityLabel')} (${draft.unit || 'pcs'})`}
             type="number"
             value={draft.quantity ?? ''}
             disabled={isReadOnly}
             onChange={(e) => handleChange('quantity', e.target.value)}
           />
           <Input
-            label="Reason / Notes"
+            label={t('dynamicForm.notesLabel')}
             value={draft.notes || ''}
             disabled={isReadOnly}
             onChange={(e) => handleChange('notes', e.target.value)}
@@ -337,15 +381,21 @@ export function DynamicActionFormCard({
 
       {formType === 'invoice' && (
         <div className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <Input
-              label="Customer Name *"
+              label={t('dynamicForm.customerNameLabel')}
               value={draft.customer_name || ''}
               disabled={isReadOnly}
               onChange={(e) => handleChange('customer_name', e.target.value)}
             />
             <Input
-              label="Invoice Date"
+              label={t('dynamicForm.customerPhoneLabel')}
+              value={draft.customer_phone || ''}
+              disabled={isReadOnly}
+              onChange={(e) => handleChange('customer_phone', e.target.value)}
+            />
+            <Input
+              label={t('invoices.createModal.dateLabel')}
               type="date"
               value={draft.invoice_date || ''}
               disabled={isReadOnly}
@@ -356,16 +406,34 @@ export function DynamicActionFormCard({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <p className="text-xs font-bold uppercase tracking-wider text-text-secondary">
-                Invoice Items
+                {t('dynamicForm.itemsHeading')}
               </p>
-              {!isReadOnly && (
+              {isSaved && formType === 'invoice' && draft.savedInvoiceId && (
+        <div className="mt-4 flex flex-wrap items-center gap-2.5">
+          <Button
+            size="md"
+            variant="primary"
+            leftIcon={Download}
+            onClick={handleDownloadInvoicePdf}
+          >
+            Download GST Bill PDF
+          </Button>
+          <Link to={ROUTES.INVOICES} className="inline-block">
+            <Button size="md" variant="outline" rightIcon={ExternalLink}>
+              View in Invoices ({draft.savedInvoiceNumber || 'Created'})
+            </Button>
+          </Link>
+        </div>
+      )}
+
+      {!isReadOnly && (
                 <button
                   type="button"
                   onClick={handleAddInvoiceItem}
                   className="inline-flex items-center gap-1 rounded-lg border border-border-light bg-surface px-2.5 py-1 text-xs font-semibold text-primary hover:bg-soft-mint/50 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  Add Row
+                  {t('dynamicForm.addItem')}
                 </button>
               )}
             </div>
@@ -377,7 +445,7 @@ export function DynamicActionFormCard({
               >
                 <div className="sm:col-span-4">
                   <Input
-                    label="Item"
+                    label={t('dynamicForm.itemPlaceholder')}
                     value={item.name || ''}
                     disabled={isReadOnly}
                     onChange={(e) => handleInvoiceItemChange(idx, 'name', e.target.value)}
@@ -385,7 +453,7 @@ export function DynamicActionFormCard({
                 </div>
                 <div className="sm:col-span-2">
                   <Input
-                    label="Qty"
+                    label={t('dynamicForm.qtyPlaceholder')}
                     type="number"
                     value={item.quantity ?? 1}
                     disabled={isReadOnly}
@@ -394,7 +462,7 @@ export function DynamicActionFormCard({
                 </div>
                 <div className="sm:col-span-3">
                   <Input
-                    label="Rate (₹)"
+                    label={t('dynamicForm.pricePlaceholder')}
                     type="number"
                     value={item.unit_price ?? 0}
                     disabled={isReadOnly}
@@ -403,7 +471,7 @@ export function DynamicActionFormCard({
                 </div>
                 <div className="sm:col-span-2">
                   <Input
-                    label="GST %"
+                    label={t('dynamicForm.gstPlaceholder')}
                     type="number"
                     value={item.tax_rate ?? 0}
                     disabled={isReadOnly}
@@ -411,7 +479,25 @@ export function DynamicActionFormCard({
                   />
                 </div>
                 <div className="flex justify-end sm:col-span-1">
-                  {!isReadOnly && (draft.items || []).length > 1 && (
+                  {isSaved && formType === 'invoice' && draft.savedInvoiceId && (
+        <div className="mt-4 flex flex-wrap items-center gap-2.5">
+          <Button
+            size="md"
+            variant="primary"
+            leftIcon={Download}
+            onClick={handleDownloadInvoicePdf}
+          >
+            Download GST Bill PDF
+          </Button>
+          <Link to={ROUTES.INVOICES} className="inline-block">
+            <Button size="md" variant="outline" rightIcon={ExternalLink}>
+              View in Invoices ({draft.savedInvoiceNumber || 'Created'})
+            </Button>
+          </Link>
+        </div>
+      )}
+
+      {!isReadOnly && (draft.items || []).length > 1 && (
                     <button
                       type="button"
                       onClick={() => handleRemoveInvoiceItem(idx)}
@@ -427,12 +513,30 @@ export function DynamicActionFormCard({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-light bg-surface px-3 py-2 text-xs font-semibold text-text-primary">
-            <span>Subtotal: ₹{invoiceTotals.subtotal.toFixed(2)}</span>
-            <span>GST: ₹{invoiceTotals.tax.toFixed(2)}</span>
+            <span>{t('dynamicForm.subtotal')}: ₹{invoiceTotals.subtotal.toFixed(2)}</span>
+            <span>{t('dynamicForm.gstLabel')}: ₹{invoiceTotals.tax.toFixed(2)}</span>
             <span className="text-sm font-bold text-deep-teal">
-              Grand Total: ₹{invoiceTotals.total.toFixed(2)}
+              {t('dynamicForm.total')}: ₹{invoiceTotals.total.toFixed(2)}
             </span>
           </div>
+        </div>
+      )}
+
+      {isSaved && formType === 'invoice' && draft.savedInvoiceId && (
+        <div className="mt-4 flex flex-wrap items-center gap-2.5">
+          <Button
+            size="md"
+            variant="primary"
+            leftIcon={Download}
+            onClick={handleDownloadInvoicePdf}
+          >
+            {t('dynamicForm.downloadInvoicePdf')}
+          </Button>
+          <Link to={ROUTES.INVOICES} className="inline-block">
+            <Button size="md" variant="outline" rightIcon={ExternalLink}>
+              {t('dynamicForm.openInvoices')} {draft.savedInvoiceNumber ? `(${draft.savedInvoiceNumber})` : ''}
+            </Button>
+          </Link>
         </div>
       )}
 
@@ -445,7 +549,15 @@ export function DynamicActionFormCard({
             onClick={handleConfirm}
             isLoading={isSaving}
           >
-            Confirm & Save
+            {formType === 'customer'
+              ? t('dynamicForm.saveCustomer')
+              : formType === 'supplier'
+                ? t('dynamicForm.saveSupplier')
+                : formType === 'inventory'
+                  ? t('dynamicForm.updateStock')
+                  : formType === 'invoice'
+                    ? t('dynamicForm.saveInvoice')
+                    : t('dynamicForm.saveProduct')}
           </Button>
           <Button
             size="md"
@@ -454,7 +566,7 @@ export function DynamicActionFormCard({
             onClick={() => onCancelDraft?.()}
             disabled={isSaving}
           >
-            Cancel
+            {t('dynamicForm.cancel')}
           </Button>
         </div>
       )}

@@ -3,12 +3,10 @@ Dynamic context-aware follow-up question generator using local Ollama.
 """
 from __future__ import annotations
 
-import json
 import logging
 from typing import Optional
 
-import httpx
-
+from app.ai import ollama_json
 from app.core import settings
 
 logger = logging.getLogger(__name__)
@@ -98,28 +96,12 @@ async def generate_follow_up_questions(
         'Return ONLY valid JSON with key "follow_up_questions" containing an array of EXACTLY 3 distinct short questions in the target language.'
     )
 
-    payload = {
-        "model": settings.OLLAMA_MODEL,
-        "stream": False,
-        "format": "json",
-        "options": {"temperature": 0.4, "num_predict": 120},
-        "messages": [
-            {"role": "system", "content": FOLLOWUP_SYSTEM_PROMPT},
-            {"role": "user", "content": "\n\n".join(prompt_parts)},
-        ],
-    }
-
     try:
-        timeout = min(float(settings.OLLAMA_TIMEOUT), 35.0)
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(
-                f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/chat",
-                json=payload,
-            )
-            resp.raise_for_status()
-            raw_content = resp.json().get("message", {}).get("content", "")
-
-        parsed = json.loads(raw_content)
+        parsed = await ollama_json(
+            FOLLOWUP_SYSTEM_PROMPT,
+            "\n\n".join(prompt_parts),
+            timeout=6.0,
+        )
         candidates = parsed.get("follow_up_questions")
         if not isinstance(candidates, list):
             candidates = []

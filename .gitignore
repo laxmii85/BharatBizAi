@@ -18,10 +18,23 @@ build/
 .env.local
 .env.*.local
 
-# Databases
+# Databases & Backups
 *.db
+*.db.bak
 *.sqlite
 *.sqlite3
+
+# AI / Ollama Models & Generated Demo Media
+*.gguf
+*.bin
+*.safetensors
+*.pt
+*.onnx
+models/
+*.mp4
+*.webm
+*.mp3
+*.wav
 
 # Logs & OS
 *.log

@@ -34,7 +34,7 @@ export function SuggestedQuestions({ onSelectPrompt, disabled = false }) {
     <div className="space-y-4">
       <div className="space-y-2.5">
         <p className="text-sm font-semibold text-text-secondary">
-          Try asking
+          {t('extra.tryAsking')}
         </p>
         <div className="grid gap-2 sm:grid-cols-2">
           {tryAsking.map((question) => (

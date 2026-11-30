@@ -33,7 +33,7 @@ export function ConversationHistory({
 
       {isLoading && (
         <p className="px-2 py-3 text-xs font-medium text-text-secondary">
-          Loading saved conversations...
+          {t('extra.loadingConversations')}
         </p>
       )}
 
@@ -56,7 +56,7 @@ export function ConversationHistory({
       <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
         {!isLoading && conversations.length === 0 && (
           <p className="px-2 py-4 text-center text-xs text-text-secondary">
-            No conversations yet.
+            {t('extra.noConversations')}
           </p>
         )}
 

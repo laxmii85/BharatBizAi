@@ -138,6 +138,7 @@ export function AssistantPage() {
   const handledInitialPromptRef = useRef('');
   const audioRef = useRef(null);
   const audioUrlRef = useRef(null);
+  const abortControllerRef = useRef(null);
 
   const stopTtsAudio = () => {
     if (audioRef.current) {
@@ -317,11 +318,15 @@ export function AssistantPage() {
           .reverse()
           .find((m) => m.draft && m.draft.uiStatus === 'draft' && m.draft.draft_id);
 
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+
         const data = await chatService.sendMessage({
           conversationId: convId,
           content: text,
           language: effectiveLanguage,
           pendingDraftId: pendingDraftMsg?.draft?.draft_id || null,
+          signal: controller.signal,
         });
 
         syncConversationFromServer({
@@ -379,6 +384,13 @@ export function AssistantPage() {
         }
       }
     } catch (err) {
+      if (
+        err?.name === 'CanceledError' ||
+        err?.code === 'ERR_CANCELED' ||
+        abortControllerRef.current?.signal?.aborted
+      ) {
+        return;
+      }
       const errorMsg =
         err?.code === 'UNAUTHORIZED'
           ? t('advisor.unauthorizedError')
@@ -391,6 +403,7 @@ export function AssistantPage() {
         shouldPlayAudio,
       });
     } finally {
+      abortControllerRef.current = null;
       setLoading(false);
     }
   };
@@ -418,7 +431,7 @@ export function AssistantPage() {
     }
 
     try {
-      await transactionDraftService.saveTransaction({ draft });
+      const savedResult = await transactionDraftService.saveTransaction({ draft });
       markDraftSubmitted(draft.draft_id);
       updateDraftInMessage({
         conversationId: activeConversation.id,
@@ -426,6 +439,8 @@ export function AssistantPage() {
         updater: {
           uiStatus: 'saved',
           status: 'saved',
+          savedInvoiceId: savedResult?.id || null,
+          savedInvoiceNumber: savedResult?.invoice_number || null,
           errorMessage: '',
         },
       });
@@ -458,6 +473,49 @@ export function AssistantPage() {
     });
   };
 
+  const handleCreateGstInvoice = (advisorData) => {
+    const kpis = Array.isArray(advisorData?.kpis) ? advisorData.kpis : [];
+    const taxableKpi = kpis.find((k) => /taxable/i.test(k.label || ''));
+    const gstKpi = kpis.find((k) => /gst/i.test(k.label || ''));
+    const taxableAmt = taxableKpi
+      ? Number(String(taxableKpi.value || '').replace(/[^0-9.]/g, '')) || 0
+      : 0;
+    const rateMatch = gstKpi ? String(gstKpi.label || '').match(/(\d+(?:\.\d+)?)\s*%/) : null;
+    const gstRate = rateMatch ? Number(rateMatch[1]) : 18;
+
+    appendAssistantMessage({
+      conversationId: activeConversation.id,
+      text:
+        language === 'hi'
+          ? 'नीचे GST इनवॉइस फॉर्म खोल दिया गया है। आप ग्राहक और आइटम विवरण एडिट करके बिल सेव और PDF डाउनलोड कर सकते हैं।'
+          : language === 'gu'
+            ? 'નીચે GST ઇન્વોઇસ ફોર્મ ખોલ્યું છે. તમે ગ્રાહક અને આઇટમ વિગતો એડિટ કરીને બિલ સેવ અને PDF ડાઉનલોડ કરી શકો છો.'
+            : 'I have opened the GST Invoice form below. Edit customer or item details if needed, then click Confirm & Save to generate and download the GST Bill PDF.',
+      language,
+      draft: {
+        draft_id: `invoice-${Date.now()}`,
+        form_type: 'invoice',
+        module: 'invoices',
+        action_type: 'open_form',
+        customer_name: '',
+        customer_phone: '',
+        invoice_date: new Date().toISOString().slice(0, 10),
+        items: [
+          {
+            product_id: null,
+            name: 'Goods / Services',
+            quantity: 1,
+            unit: 'pcs',
+            unit_price: taxableAmt,
+            tax_rate: gstRate,
+          },
+        ],
+        notes: 'GST Invoice',
+        uiStatus: 'draft',
+      },
+    });
+  };
+
   const handleSendFromComposer = ({ text, attachmentName }) => {
     if (isLoading) return;
     runAssistantQuery({
@@ -477,6 +535,16 @@ export function AssistantPage() {
       queryLanguage: spokenLang,
       shouldPlayAudio: true,
     });
+  };
+
+  const handleStopOngoing = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    stopTtsAudio();
+    resetVoice();
+    setLoading(false);
   };
 
   const handleComposerMicClick = () => {
@@ -710,6 +778,7 @@ export function AssistantPage() {
                     onUpdateDraft={handleUpdateDraft}
                     onConfirmDraft={handleConfirmDraft}
                     onCancelDraft={handleCancelDraft}
+                    onCreateGstInvoice={handleCreateGstInvoice}
                     onSelectFollowUp={handleSelectPrompt}
                   />
                 ))}
@@ -739,7 +808,9 @@ export function AssistantPage() {
           <ChatComposer
             onSend={handleSendFromComposer}
             onMicClick={handleComposerMicClick}
+            onStop={handleStopOngoing}
             isVoicePreviewActive={isVoiceBusy}
+            isSpeaking={Boolean(playingMessageId)}
             disabled={isLoading}
           />
         </div>

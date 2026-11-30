@@ -39,6 +39,7 @@ class ChatMessageCreateIn(BaseModel):
     language: Optional[str] = None
     message_type: Optional[str] = "text"
     pending_draft_id: Optional[int] = None
+    module_context: Optional[str] = None
 
 
 def _serialize_conversation(conv: Conversation) -> dict:
@@ -258,6 +259,7 @@ async def send_message(
         history=history,
         previous_suggestions=previous_suggestions,
         pending_draft_id=data.pending_draft_id,
+        module_context=data.module_context,
     )
 
     reply_now = datetime.utcnow()

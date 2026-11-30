@@ -161,12 +161,12 @@ async def transcribe(
                 "No speech detected. Please speak clearly and try again.",
             )
 
-        if lang in ("hi", "gu", "en"):
-            final_lang = lang
-        elif any("\u0A80" <= ch <= "\u0AFF" for ch in transcript):
+        if any("\u0A80" <= ch <= "\u0AFF" for ch in transcript):
             final_lang = "gu"
         elif any("\u0900" <= ch <= "\u097F" for ch in transcript):
             final_lang = "hi"
+        elif lang in ("hi", "gu", "en"):
+            final_lang = lang
         else:
             raw_det = (result["language"] or "en").lower().split("-")[0]
             final_lang = raw_det if raw_det in ("hi", "gu", "en") else ("hi" if raw_det == "ur" else "en")

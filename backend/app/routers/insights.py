@@ -3,7 +3,7 @@ Business Growth Insights router backed by deterministic DB analysis.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -15,6 +15,10 @@ router = APIRouter(prefix="/insights", tags=["Business Insights"])
 
 
 @router.get("")
-def list_insights(db: Session = Depends(get_db), u: User = Depends(current_user)):
+def list_insights(
+    language: str = Query("en", description="UI language code: en, hi, gu"),
+    db: Session = Depends(get_db),
+    u: User = Depends(current_user),
+):
     bid = business_id(u, db)
-    return get_business_recommendations(db, bid)
+    return get_business_recommendations(db, bid, language=language)

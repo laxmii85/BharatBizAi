@@ -1,16 +1,18 @@
 import { useRef, useState } from 'react';
-import { Mic, Paperclip, Send, X } from 'lucide-react';
+import { Mic, Paperclip, Send, Square, X } from 'lucide-react';
 import { useTranslation } from '../../i18n/useTranslation';
 import { cn } from '../../utils/cn';
 
 /**
  * WhatsApp-style chat input bar with Attachment button, text input,
- * small microphone button, and Send button.
+ * small microphone button, and Send / Stop button.
  */
 export function ChatComposer({
   onSend,
   onMicClick,
+  onStop,
   isVoicePreviewActive = false,
+  isSpeaking = false,
   disabled = false,
 }) {
   const { t } = useTranslation();
@@ -106,14 +108,27 @@ export function ChatComposer({
           <Mic className="h-5 w-5" aria-hidden="true" />
         </button>
 
-        <button
-          type="submit"
-          disabled={disabled || (!text.trim() && !attachmentName)}
-          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer sm:min-h-12 sm:px-4 sm:py-2.5"
-        >
-          <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="hidden sm:inline">{t('assistant.sendButton')}</span>
-        </button>
+        {(disabled || isVoicePreviewActive || isSpeaking) && onStop ? (
+          <button
+            type="button"
+            onClick={onStop}
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-error px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-error/90 cursor-pointer sm:min-h-12 sm:px-4 sm:py-2.5"
+            aria-label={t('extra.stop')}
+            title={t('extra.stop')}
+          >
+            <Square className="h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
+            <span className="hidden sm:inline">{t('extra.stop')}</span>
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={disabled || (!text.trim() && !attachmentName)}
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer sm:min-h-12 sm:px-4 sm:py-2.5"
+          >
+            <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">{t('assistant.sendButton')}</span>
+          </button>
+        )}
       </div>
     </form>
   );

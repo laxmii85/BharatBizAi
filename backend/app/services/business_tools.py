@@ -478,16 +478,23 @@ def create_transaction_draft_tool(
         elif party_res["status"] == "not_found" and transaction_type in (
             "credit_sale", "customer_payment", "credit_purchase", "supplier_payment"
         ):
+            ptype_target = "supplier" if expected_party_type == "supplier" else "customer"
+            party_form = create_party_draft_tool(
+                db, bid, party_type=ptype_target, party_name=party_name, lang=lang
+            )
             msg = _localized_msg(
                 lang,
-                hi=f"'{party_name}' नाम का खाता डेटाबेस में नहीं मिला। क्या आप नया खाता बनाना चाहते हैं या किसी मौजूदा नाम को चुनना चाहते हैं?",
-                gu=f"'{party_name}' નામનું ખાતું ડેટાબેઝમાં મળ્યું નથી. શું તમે નવું ખાતું ઉમેરવા માંગો છો કે હાલનું નામ પસંદ કરશો?",
-                en=f"Party '{party_name}' was not found. Would you like to add them first or choose an existing party?",
+                hi=f"'{party_name}' नाम का {'सप्लायर' if ptype_target == 'supplier' else 'ग्राहक'} डेटाबेस में नहीं मिला। क्या आप इसे नए {'सप्लायर' if ptype_target == 'supplier' else 'ग्राहक'} के रूप में जोड़ना चाहते हैं? नीचे दिए गए फॉर्म से जोड़ें।",
+                gu=f"'{party_name}' નામનો {'સપ્લાયર' if ptype_target == 'supplier' else 'ગ્રાહક'} ડેટાબેઝમાં મળ્યો નથી. શું તમે તેને નવા {'સપ્લાયર' if ptype_target == 'supplier' else 'ગ્રાહક'} તરીકે ઉમેરવા માંગો છો? નીચેના ફોર્મથી ઉમેરો.",
+                en=f"{ptype_target.title()} '{party_name}' was not found in your database. Would you like to add them using the form below?",
             )
             return {
                 "tool": "create_transaction_draft",
                 "status": "needs_clarification",
                 "missing_fields": ["party_name"],
+                "action_type": "open_form",
+                "module": party_form.get("module"),
+                "draft": party_form.get("draft"),
                 "message": msg,
                 "summary": msg,
             }
@@ -523,16 +530,22 @@ def create_transaction_draft_tool(
 
             prod_res = resolve_product_entity(db, bid, pname)
             if prod_res["status"] == "not_found":
+                prod_form = create_product_draft_tool(
+                    db, bid, product_name=pname, unit=unit or "pcs", lang=lang
+                )
                 msg = _localized_msg(
                     lang,
-                    hi=f"'{pname}' इन्वेंटरी में नहीं मिला। क्या आप इसे नए प्रोडक्ट के रूप में जोड़ना चाहते हैं या किसी मौजूदा प्रोडक्ट को चुनना चाहते हैं?",
-                    gu=f"'{pname}' ઇન્વેન્ટરીમાં મળ્યું નથી. શું તમે તેને નવા પ્રોડક્ટ તરીકે ઉમેરવા માંગો છો કે હાલનો પ્રોડક્ટ પસંદ કરશો?",
-                    en=f"Product '{pname}' was not found in inventory. Would you like to add it or select an existing product?",
+                    hi=f"'{pname}' आपकी इन्वेंटरी में नहीं मिला। क्या आप इसे नए प्रोडक्ट के रूप में जोड़ना चाहते हैं? नीचे दिए गए फॉर्म से जोड़ें।",
+                    gu=f"'{pname}' તમારી ઇન્વેન્ટરીમાં મળ્યું નથી. શું તમે તેને નવા પ્રોડક્ટ તરીકે ઉમેરવા માંગો છો? નીચેના ફોર્મથી ઉમેરો.",
+                    en=f"Product '{pname}' was not found in your inventory. Would you like to add it using the form below?",
                 )
                 return {
                     "tool": "create_transaction_draft",
                     "status": "needs_clarification",
                     "missing_fields": ["product_name"],
+                    "action_type": "open_form",
+                    "module": "products",
+                    "draft": prod_form.get("draft"),
                     "message": msg,
                     "summary": msg,
                 }
@@ -847,11 +860,14 @@ def get_product_performance(db: Session, bid: int) -> dict:
 # 4. Business Growth Recommendations (Data-Backed)
 # ---------------------------------------------------------------------------
 
-def get_business_recommendations(db: Session, bid: int) -> dict:
+def get_business_recommendations(db: Session, bid: int, language: str = "en") -> dict:
     if not bid or bid <= 0:
         return _guest_notice("get_business_recommendations")
 
+    from app.services.i18n_content import localize_recommendation
+
     recs = []
+    rec_ctx = {}
     today = date.today()
     this_month_start = today.replace(day=1)
     last_month_end = this_month_start - timedelta(days=1)
@@ -869,6 +885,11 @@ def get_business_recommendations(db: Session, bid: int) -> dict:
 
     if prev_sales > 0 and this_sales < prev_sales:
         drop_pct = ((prev_sales - this_sales) * Decimal("100") / prev_sales).quantize(Decimal("0.1"))
+        rec_ctx["rec-sales-trend"] = {
+            "drop_pct": drop_pct,
+            "this_sales": _fmt_inr(this_sales),
+            "prev_sales": _fmt_inr(prev_sales),
+        }
         recs.append({
             "id": "rec-sales-trend",
             "title": f"Sales are {drop_pct}% lower than last month so far",
@@ -887,6 +908,12 @@ def get_business_recommendations(db: Session, bid: int) -> dict:
     if pending_custs:
         total_rec = sum((b["receivable"] for b in pending_custs), Decimal("0.00"))
         top = pending_custs[0]
+        rec_ctx["rec-receivables"] = {
+            "total_rec": _fmt_inr(total_rec),
+            "pending_count": len(pending_custs),
+            "top_name": top["name"],
+            "top_val": _fmt_inr(top["receivable"]),
+        }
         recs.append({
             "id": "rec-receivables",
             "title": f"Follow up on {_fmt_inr(total_rec)} in pending customer credit",
@@ -904,6 +931,7 @@ def get_business_recommendations(db: Session, bid: int) -> dict:
     low_items = [p for p in products if _dec(p.stock_qty) <= _dec(p.low_stock_threshold)]
     if low_items:
         names = ", ".join(p.name for p in low_items[:3])
+        rec_ctx["rec-low-stock"] = {"low_count": len(low_items), "names": names}
         recs.append({
             "id": "rec-low-stock",
             "title": f"Restock {len(low_items)} low-stock item(s)",
@@ -915,6 +943,7 @@ def get_business_recommendations(db: Session, bid: int) -> dict:
         })
 
     if not recs:
+        rec_ctx["rec-add-data"] = {"tx_count": len(txs)}
         recs.append({
             "id": "rec-add-data",
             "title": "Record daily sales, expenses, and stock for tailored insights",
@@ -925,11 +954,13 @@ def get_business_recommendations(db: Session, bid: int) -> dict:
             "action_route": "/app/transactions",
         })
 
+    localized_recs = [localize_recommendation(r, language, rec_ctx.get(r["id"], {})) for r in recs]
+
     return {
         "tool": "get_business_recommendations",
         "status": "ok",
-        "items": recs,
-        "kpis": [{"label": "Actionable Recommendations", "value": str(len(recs))}],
+        "items": localized_recs,
+        "kpis": [{"label": "Actionable Recommendations", "value": str(len(localized_recs))}],
         "action_route": "/app/insights",
         "action_label": "Open Insights",
     }
@@ -1413,7 +1444,9 @@ VERIFIED_SCHEMES = [
 ]
 
 
-def search_government_schemes_tool(db: Session, bid: int, query: str = "") -> dict:
+def search_government_schemes_tool(db: Session, bid: int, query: str = "", language: str = "en") -> dict:
+    from app.services.i18n_content import localize_scheme
+
     biz = db.query(Business).filter(Business.id == bid).first() if bid and bid > 0 else None
     q = (query or "").casefold()
     matched = [
@@ -1424,15 +1457,17 @@ def search_government_schemes_tool(db: Session, bid: int, query: str = "") -> di
         )
     ] or VERIFIED_SCHEMES
 
+    localized_items = [localize_scheme(s, language) for s in matched]
+
     return {
         "tool": "search_government_schemes",
         "status": "ok",
         "business_name": biz.name if biz else None,
         "business_state": biz.state if biz else "Gujarat",
-        "items": matched,
+        "items": localized_items,
         "sources": [
             {"label": s["name"], "url": s["official_url"], "last_verified_at": s["last_verified_at"]}
-            for s in matched[:5]
+            for s in localized_items[:5]
         ],
         "evidence": [
             {"label": "Disclaimer", "detail": "Shows preliminary applicability only; verify current window and eligibility on the official government portal."},

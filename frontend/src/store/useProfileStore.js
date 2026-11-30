@@ -17,18 +17,19 @@ export const useProfileStore = create((set, get) => ({
 
   hydrateFromBackend: async () => {
     try {
-      const [businesses, profile] = await Promise.all([
-        businessService.listBusinesses().catch(() => []),
-        businessService.getBusinessProfile().catch(() => null),
-      ]);
-      const resolvedId =
-        profile?.businessId ||
-        getActiveBusinessId() ||
-        businesses[0]?.businessId ||
-        null;
-      if (resolvedId) {
-        setActiveBusinessId(resolvedId);
-      }
+      const businesses = await businessService.listBusinesses().catch(() => []);
+      const storedId = getActiveBusinessId();
+      const isStoredValid =
+        storedId && businesses.some((b) => b.businessId === storedId);
+      const resolvedId = isStoredValid
+        ? storedId
+        : businesses[0]?.businessId || null;
+
+      setActiveBusinessId(resolvedId);
+      const profile = resolvedId
+        ? await businessService.getBusinessProfile().catch(() => null)
+        : null;
+
       set({
         businesses,
         activeBusinessId: resolvedId,
