@@ -184,14 +184,34 @@ export function GlobalVoiceButton() {
         text: clean,
       });
 
-      const data = await chatService.sendMessage({
-        conversationId: convId,
-        content: clean,
-        language: effectiveLang,
-        messageType: 'voice',
-        moduleContext: resolveModuleContext(pathname),
-        signal: controller.signal,
-      });
+      let data;
+      try {
+        data = await chatService.sendMessage({
+          conversationId: convId,
+          content: clean,
+          language: effectiveLang,
+          messageType: 'voice',
+          moduleContext: resolveModuleContext(pathname),
+          signal: controller.signal,
+        });
+      } catch (sendErr) {
+        if (sendErr?.response?.status === 404 || sendErr?.status === 404) {
+          convId = await createRemoteConversation({
+            title: clean.slice(0, 48),
+            language: effectiveLang,
+          });
+          data = await chatService.sendMessage({
+            conversationId: convId,
+            content: clean,
+            language: effectiveLang,
+            messageType: 'voice',
+            moduleContext: resolveModuleContext(pathname),
+            signal: controller.signal,
+          });
+        } else {
+          throw sendErr;
+        }
+      }
 
       syncConversationFromServer({
         conversation: data.conversation,
