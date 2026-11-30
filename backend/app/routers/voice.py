@@ -11,6 +11,7 @@ POST /api/voice/tts                 – Convert text reply to MP3 speech audio.
 """
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -18,11 +19,13 @@ import re
 import tempfile
 from typing import Optional
 
+import httpx
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.ai import ollama_json
+from app.core import settings
 from app.db import get_db
 from app.models import Party, Product, StockMovement, Transaction, User, VoiceDraft
 from app.security import optional_current_user, optional_business_id
@@ -103,6 +106,50 @@ def basic_parse(text: str) -> dict:
 # POST /api/voice/transcribe
 # ---------------------------------------------------------------------------
 
+async def _gemini_transcribe_audio(raw_bytes: bytes, mime_type: str, lang_hint: Optional[str]) -> str:
+    """Transcribe browser audio via Gemini multimodal API when local Faster-Whisper is absent."""
+    api_key = (settings.GEMINI_API_KEY or "").strip()
+    if not api_key:
+        raise HTTPException(503, "Speech recognition service is not available.")
+    model = (settings.GEMINI_MODEL or "gemini-flash-lite-latest").strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    lang_note = (
+        "Hindi (Devanagari)" if lang_hint == "hi"
+        else "Gujarati" if lang_hint == "gu"
+        else "English, Hindi, or Gujarati"
+    )
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {
+                        "text": (
+                            f"Transcribe this spoken audio accurately in {lang_note}. "
+                            "Return ONLY the exact spoken transcript text with no quotes, labels, or extra commentary. "
+                            "If no speech is audible, return an empty string."
+                        )
+                    },
+                    {
+                        "inline_data": {
+                            "mime_type": mime_type,
+                            "data": base64.b64encode(raw_bytes).decode("ascii"),
+                        }
+                    },
+                ]
+            }
+        ],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 256},
+    }
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.post(url, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+    candidates = data.get("candidates") or []
+    parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+    text = " ".join(str(p.get("text") or "") for p in parts).strip()
+    return text
+
+
 @router.post("/transcribe")
 async def transcribe(
     audio: UploadFile = File(...),
@@ -111,17 +158,10 @@ async def transcribe(
 ):
     """
     Accept a browser audio upload (WebM/Opus, WAV, MP3, OGG, MP4/M4A),
-    run Faster-Whisper transcription in a thread pool, and return the transcript.
+    run Faster-Whisper (or Gemini multimodal fallback), and return the transcript.
 
     The temporary file is deleted even if transcription fails.
     """
-    if not whisper_service.is_available():
-        raise HTTPException(
-            503,
-            "Speech recognition service is not available. "
-            "Install faster-whisper: pip install -r requirements-ai.txt",
-        )
-
     # Read the entire upload into memory first so we can enforce the size limit
     # before writing to disk.
     raw = await audio.read()
@@ -145,6 +185,41 @@ async def transcribe(
 
     req_lang = (language or "").strip().lower().split("-")[0]
     lang: Optional[str] = req_lang if req_lang in ("hi", "gu", "en") else None
+
+    if not whisper_service.is_available():
+        mime_map = {
+            ".webm": "audio/webm",
+            ".wav": "audio/wav",
+            ".mp3": "audio/mp3",
+            ".mp4": "audio/mp4",
+            ".m4a": "audio/mp4",
+            ".ogg": "audio/ogg",
+            ".opus": "audio/ogg",
+        }
+        mime_type = (audio.content_type or "").split(";")[0].strip() or mime_map.get(ext, "audio/webm")
+        try:
+            transcript = await _gemini_transcribe_audio(raw, mime_type, lang)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.error("Gemini audio transcription error: %s", exc)
+            raise HTTPException(502, "Transcription failed. Please try again.") from exc
+        if not transcript:
+            raise HTTPException(422, "No speech detected. Please speak clearly and try again.")
+        if any("\u0A80" <= ch <= "\u0AFF" for ch in transcript):
+            final_lang = "gu"
+        elif any("\u0900" <= ch <= "\u097F" for ch in transcript):
+            final_lang = "hi"
+        else:
+            final_lang = lang or "en"
+        return {
+            "success": True,
+            "transcript": transcript,
+            "language": final_lang,
+            "language_probability": 0.95,
+            "low_confidence": False,
+            "provider": "gemini",
+        }
 
     tmp_path: Optional[str] = None
     try:
