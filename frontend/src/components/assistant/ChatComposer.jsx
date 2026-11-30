@@ -61,7 +61,7 @@ export function ChatComposer({
         </div>
       )}
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5 sm:gap-2">
         <input
           ref={fileInputRef}
           type="file"
@@ -73,7 +73,7 @@ export function ChatComposer({
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={disabled}
-          className="inline-flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl border border-border-light bg-warm-white text-text-primary transition-colors hover:bg-soft-mint/60 disabled:opacity-60 cursor-pointer"
+          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border border-border-light bg-warm-white text-text-primary transition-colors hover:bg-soft-mint/60 disabled:opacity-60 cursor-pointer sm:min-h-12 sm:min-w-12"
           aria-label={t('assistant.attachLabel')}
           title={t('assistant.attachLabel')}
         >
@@ -87,7 +87,7 @@ export function ChatComposer({
           disabled={disabled}
           placeholder={t('assistant.textPlaceholder')}
           aria-label={t('assistant.textPlaceholder')}
-          className="min-h-12 min-w-0 flex-1 rounded-xl border border-border-light bg-warm-white px-4 py-2.5 text-base text-text-primary placeholder:text-text-secondary/80 focus:bg-surface"
+          className="min-h-11 min-w-0 flex-1 rounded-xl border border-border-light bg-warm-white px-3 py-2 text-sm text-text-primary placeholder:text-text-secondary/80 focus:bg-surface sm:min-h-12 sm:px-4 sm:py-2.5 sm:text-base"
         />
 
         <button
@@ -95,7 +95,7 @@ export function ChatComposer({
           onClick={onMicClick}
           disabled={disabled}
           className={cn(
-            'inline-flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer',
+            'inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer sm:min-h-12 sm:min-w-12',
             isVoicePreviewActive
               ? 'border-primary bg-primary text-white'
               : 'border-border-light bg-warm-white text-primary hover:bg-soft-mint/60'
@@ -109,7 +109,7 @@ export function ChatComposer({
         <button
           type="submit"
           disabled={disabled || (!text.trim() && !attachmentName)}
-          className="inline-flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer sm:min-h-12 sm:px-4 sm:py-2.5"
         >
           <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="hidden sm:inline">{t('assistant.sendButton')}</span>

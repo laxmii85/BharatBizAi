@@ -48,20 +48,20 @@ export function MobileNav() {
           to={ROUTES.ASSISTANT}
           className={({ isActive }) =>
             cn(
-              'flex min-h-12 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition-colors',
+              'flex min-h-12 items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold transition-colors sm:gap-2 sm:px-3 sm:text-sm',
               isActive
                 ? 'bg-soft-mint text-deep-teal'
                 : 'text-text-secondary hover:text-text-primary'
             )
           }
         >
-          <Mic className="h-5 w-5 shrink-0" aria-hidden="true" />
+          <Mic className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" aria-hidden="true" />
           <span className="truncate">{t('nav.assistant')}</span>
         </NavLink>
 
         <Link
           to={ROUTES.LOGIN}
-          className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary px-3 py-2 text-sm font-semibold text-white hover:bg-primary-hover"
+          className="flex min-h-12 items-center justify-center gap-1.5 rounded-xl bg-primary px-2 py-2 text-xs font-semibold text-white hover:bg-primary-hover sm:gap-2 sm:px-3 sm:text-sm"
         >
           <Smartphone className="h-5 w-5 shrink-0" aria-hidden="true" />
           <span className="truncate">{t('header.loginButton')}</span>
@@ -85,7 +85,7 @@ export function MobileNav() {
             aria-hidden="true"
           />
           <div className="relative z-10 flex h-full w-80 max-w-[85vw] flex-col bg-surface shadow-xl">
-            <div className="flex min-h-16 items-center justify-between border-b border-border-light px-4 py-3">
+            <div className="flex min-h-16 shrink-0 items-center justify-between border-b border-border-light px-4 py-3">
               <Link
                 to={ROUTES.ASSISTANT}
                 onClick={closeMobileMenu}

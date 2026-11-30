@@ -185,7 +185,7 @@ export const transactionsService = {
           end_date: endDate || undefined,
         },
       });
-      return response.data;
+      return Array.isArray(response.data) ? { items: response.data } : response.data;
     }
 
     return mockTransactionsAdapter.getTransactions({

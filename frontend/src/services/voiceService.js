@@ -73,7 +73,7 @@ export const voiceService = {
           // Setting to undefined lets Axios auto-set multipart/form-data with boundary from FormData.
           'Content-Type': undefined,
         },
-        timeout: 60000, // 60s – Whisper model download can be slow on first run
+        timeout: 120000, // 120s – Whisper CPU first-run / long clips can take >60s
       });
 
       const fallbackLang = language === 'auto' ? 'en' : language;

@@ -102,7 +102,7 @@ async def generate_follow_up_questions(
         "model": settings.OLLAMA_MODEL,
         "stream": False,
         "format": "json",
-        "options": {"temperature": 0.4},
+        "options": {"temperature": 0.4, "num_predict": 120},
         "messages": [
             {"role": "system", "content": FOLLOWUP_SYSTEM_PROMPT},
             {"role": "user", "content": "\n\n".join(prompt_parts)},

@@ -37,9 +37,15 @@ class QueryIn(BaseModel):
 
 
 LANGUAGE_INSTRUCTIONS = {
-    "hi": "IMPORTANT: You MUST reply entirely in Hindi (Devanagari script). Do NOT use English except for standard acronyms like GST.",
-    "gu": "IMPORTANT: You MUST reply entirely in Gujarati (Gujarati script). Do NOT use English except for standard acronyms like GST.",
-    "en": "Reply in clear, simple English.",
+    "hi": "IMPORTANT: You MUST reply ONLY in Hindi (Devanagari script). Never reply in English or Gujarati.",
+    "gu": "IMPORTANT: You MUST reply ONLY in Gujarati (Gujarati script, ગુજરાતી). Never reply in Hindi or English.",
+    "en": "IMPORTANT: You MUST reply ONLY in clear, simple English. Never reply in Hindi or Gujarati.",
+}
+
+LANGUAGE_REMINDERS = {
+    "hi": "[Strictly reply ONLY in Hindi Devanagari script (हिंदी).]",
+    "gu": "[Strictly reply ONLY in Gujarati script (ગુજરાતી). Do NOT use Hindi or English sentences.]",
+    "en": "[Strictly reply ONLY in English.]",
 }
 
 
@@ -172,7 +178,7 @@ async def generate_advisor_reply(
         content = str(item.get("content", "")).strip()
         if role in ("user", "assistant") and content:
             messages.append({"role": role, "content": content})
-    messages.append({"role": "user", "content": q})
+    messages.append({"role": "user", "content": f"{q}\n\n{LANGUAGE_REMINDERS[norm_lang]}"})
 
     try:
         answer = await ollama_chat(messages)
@@ -204,10 +210,19 @@ async def generate_advisor_reply(
         )
 
     evidence = (tool_result.get("evidence") if tool_result else None) or base_evidence
+    draft_obj = tool_result.get("draft") if tool_result else None
     return {
         "success": True,
         "status": status,
         "intent": intent_name,
+        "action_type": (tool_result.get("action_type") if tool_result else None)
+        or (draft_obj.get("action_type") if isinstance(draft_obj, dict) else None),
+        "module": (tool_result.get("module") if tool_result else None)
+        or (draft_obj.get("module") if isinstance(draft_obj, dict) else None),
+        "draft_id": draft_obj.get("draft_id") if isinstance(draft_obj, dict) else None,
+        "missing_fields": (tool_result.get("missing_fields") if tool_result else None)
+        or (draft_obj.get("missing_fields") if isinstance(draft_obj, dict) else None),
+        "requires_confirmation": bool(draft_obj),
         "answer": answer,
         "reply": answer,
         "language": norm_lang,

@@ -49,16 +49,18 @@ const mockAuthAdapter = {
  * otherwise delegates cleanly to the prototype mock OTP adapter.
  */
 export const authService = {
-  async requestOtp({ fullName, mobileDigits }) {
+  async requestOtp({ fullName = '', mobileDigits }) {
+    const trimmedName = (fullName || '').trim();
     if (import.meta.env.VITE_ENABLE_BACKEND_AUTH === 'true') {
       try {
         const response = await apiClient.post('/auth/request-otp', {
-          full_name: fullName.trim(),
+          full_name: trimmedName,
           phone: `${INDIA_COUNTRY_CODE}${mobileDigits}`,
         });
         return {
           isMock: false,
-          fullName: fullName.trim(),
+          isExistingUser: Boolean(response.data?.is_existing_user),
+          fullName: trimmedName,
           mobileDigits,
           phone: `${INDIA_COUNTRY_CODE} ${mobileDigits}`,
           demoOtp: response.data?.demo_otp || null,
@@ -66,11 +68,11 @@ export const authService = {
         };
       } catch {
         // Fallback to prototype mock adapter if backend is unavailable
-        return mockAuthAdapter.requestOtp({ fullName, mobileDigits });
+        return mockAuthAdapter.requestOtp({ fullName: trimmedName, mobileDigits });
       }
     }
 
-    return mockAuthAdapter.requestOtp({ fullName, mobileDigits });
+    return mockAuthAdapter.requestOtp({ fullName: trimmedName, mobileDigits });
   },
 
   async verifyOtp({ enteredOtp, expectedOtp, fullName, phone, mobileDigits }) {

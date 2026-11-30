@@ -11,27 +11,36 @@ import { AUTH_STATUS } from '../utils/constants';
 export function App() {
   useEffect(() => {
     const token = getApiAuthToken();
-    const authStatus = useAuthStore.getState().authStatus;
-    if (!token || authStatus === AUTH_STATUS.REGISTERED) return;
+    const { authStatus, setRestoringSession, completeRegisteredLogin } =
+      useAuthStore.getState();
+    if (!token || authStatus === AUTH_STATUS.REGISTERED) {
+      setRestoringSession(false);
+      return;
+    }
 
     apiClient
       .get('/auth/me')
       .then((res) => {
         const user = res.data;
         if (user?.id) {
-          useAuthStore.getState().completeRegisteredLogin(
+          completeRegisteredLogin(
             {
               id: user.id,
+              userId: user.user_id || null,
               fullName: user.fullName || user.name || 'Business Owner',
               phone: user.phone || '',
               mobileDigits: user.mobileDigits || '',
             },
             token
           );
+        } else {
+          setApiAuthToken(null);
+          setRestoringSession(false);
         }
       })
       .catch(() => {
         setApiAuthToken(null);
+        setRestoringSession(false);
       });
   }, []);
 

@@ -1,22 +1,78 @@
 import { create } from 'zustand';
+import { businessService } from '../services/businessService';
+import { getActiveBusinessId, setActiveBusinessId } from '../services/apiClient';
 
 /**
- * Business profile completion state and responsive form visibility.
- * Starts incomplete so users are never forced to fill it before using the AI Assistant.
+ * Business profile completion state, multi-business context, and responsive form visibility.
  */
-export const useProfileStore = create((set) => ({
+export const useProfileStore = create((set, get) => ({
   businessProfile: null,
+  businesses: [],
+  activeBusinessId: getActiveBusinessId(),
   isBusinessProfileComplete: false,
   isBusinessProfileOpen: false,
 
   openBusinessProfile: () => set({ isBusinessProfileOpen: true }),
   closeBusinessProfile: () => set({ isBusinessProfileOpen: false }),
 
+  hydrateFromBackend: async () => {
+    try {
+      const [businesses, profile] = await Promise.all([
+        businessService.listBusinesses().catch(() => []),
+        businessService.getBusinessProfile().catch(() => null),
+      ]);
+      const resolvedId =
+        profile?.businessId ||
+        getActiveBusinessId() ||
+        businesses[0]?.businessId ||
+        null;
+      if (resolvedId) {
+        setActiveBusinessId(resolvedId);
+      }
+      set({
+        businesses,
+        activeBusinessId: resolvedId,
+        businessProfile: profile,
+        isBusinessProfileComplete: Boolean(profile?.businessName),
+      });
+      return profile;
+    } catch {
+      return null;
+    }
+  },
+
+  switchBusiness: async (businessId) => {
+    if (!businessId) return null;
+    setActiveBusinessId(businessId);
+    set({ activeBusinessId: businessId });
+    const profile = await businessService.getBusinessProfile().catch(() => null);
+    if (profile) {
+      set({
+        businessProfile: profile,
+        isBusinessProfileComplete: Boolean(profile.businessName),
+      });
+    }
+    return profile;
+  },
+
   saveBusinessProfile: (profileData) =>
-    set({
-      businessProfile: profileData,
-      isBusinessProfileComplete: true,
-      isBusinessProfileOpen: false,
+    set((state) => {
+      const nextId = profileData?.businessId || state.activeBusinessId;
+      if (nextId) {
+        setActiveBusinessId(nextId);
+      }
+      const nextBusinesses = state.businesses.some((b) => b.businessId === nextId)
+        ? state.businesses.map((b) =>
+            b.businessId === nextId ? { ...b, ...profileData } : b
+          )
+        : state.businesses;
+      return {
+        businessProfile: profileData,
+        businesses: nextBusinesses,
+        activeBusinessId: nextId,
+        isBusinessProfileComplete: true,
+        isBusinessProfileOpen: false,
+      };
     }),
 
   syncBusinessContactIfLinked: (mobileDigits) =>
@@ -30,10 +86,14 @@ export const useProfileStore = create((set) => ({
       };
     }),
 
-  resetProfile: () =>
+  resetProfile: () => {
+    setActiveBusinessId(null);
     set({
       businessProfile: null,
+      businesses: [],
+      activeBusinessId: null,
       isBusinessProfileComplete: false,
       isBusinessProfileOpen: false,
-    }),
+    });
+  },
 }));

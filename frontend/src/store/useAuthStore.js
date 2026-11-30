@@ -1,5 +1,8 @@
 import { create } from 'zustand';
-import apiClient, { setApiAuthToken } from '../services/apiClient';
+import apiClient, {
+  getApiAuthToken,
+  setApiAuthToken,
+} from '../services/apiClient';
 import { AUTH_STATUS } from '../utils/constants';
 import { useProfileStore } from './useProfileStore';
 import { useAssistantStore } from './useAssistantStore';
@@ -12,6 +15,9 @@ export const useAuthStore = create((set) => ({
   authStatus: AUTH_STATUS.LOGGED_OUT,
   user: null,
   pendingAuth: null,
+  isRestoringSession: Boolean(getApiAuthToken()),
+
+  setRestoringSession: (isRestoringSession) => set({ isRestoringSession }),
 
   setPendingAuth: (pendingAuth) => set({ pendingAuth }),
 
@@ -19,11 +25,13 @@ export const useAuthStore = create((set) => ({
 
   enterGuestMode: () => {
     setApiAuthToken(null);
+    useProfileStore.getState().resetProfile();
     useAssistantStore.getState().resetAssistant();
     set({
       authStatus: AUTH_STATUS.GUEST,
       user: null,
       pendingAuth: null,
+      isRestoringSession: false,
     });
   },
 
@@ -34,7 +42,9 @@ export const useAuthStore = create((set) => ({
       authStatus: AUTH_STATUS.REGISTERED,
       user,
       pendingAuth: null,
+      isRestoringSession: false,
     });
+    useProfileStore.getState().hydrateFromBackend();
   },
 
   updateUserName: (fullName) =>

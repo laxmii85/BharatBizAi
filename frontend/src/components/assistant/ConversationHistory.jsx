@@ -19,13 +19,14 @@ export function ConversationHistory({
   const { t } = useTranslation();
 
   return (
-    <div className="flex h-full flex-col gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-3">
       <Button
         variant="secondary"
         size="md"
         leftIcon={Plus}
         onClick={onNewChat}
         fullWidth
+        className="shrink-0"
       >
         {t('assistant.newChat')}
       </Button>
@@ -52,7 +53,7 @@ export function ConversationHistory({
         </div>
       )}
 
-      <div className="flex-1 space-y-1.5 overflow-y-auto">
+      <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
         {!isLoading && conversations.length === 0 && (
           <p className="px-2 py-4 text-center text-xs text-text-secondary">
             No conversations yet.
@@ -88,7 +89,7 @@ export function ConversationHistory({
                 </span>
               </button>
 
-              {onDeleteConversation && conv.isRemote && (
+              {onDeleteConversation && (conv.isRemote || conversations.length > 1) && (
                 <button
                   type="button"
                   onClick={(e) => {

@@ -123,16 +123,16 @@ export function VerifyOtpPage() {
   return (
     <div className="flex min-h-screen flex-col bg-warm-white text-text-primary">
       <header className="border-b border-border-light bg-surface">
-        <div className="mx-auto flex min-h-16 max-w-3xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+        <div className="mx-auto flex min-h-16 max-w-3xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-6">
           <Link
             to={ROUTES.LOGIN}
-            className="inline-flex min-h-11 items-center gap-2 rounded-xl px-2 py-1.5 text-sm font-semibold text-text-primary hover:bg-warm-white"
+            className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-semibold text-text-primary hover:bg-warm-white sm:gap-2 sm:text-sm"
           >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>{t('auth.editMobile')}</span>
+            <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">{t('auth.editMobile')}</span>
           </Link>
 
-          <LanguageToggle />
+          <LanguageToggle className="shrink-0" />
         </div>
       </header>
 

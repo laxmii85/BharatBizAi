@@ -70,8 +70,17 @@ async def synthesize(
     voice_key = f"{language}-{gender}" if gender == "male" else language
     voice = VOICE_MAP.get(voice_key, VOICE_MAP.get(language, VOICE_MAP["en"]))
 
+    # Strip markdown symbols and keep spoken summary concise for fast synthesis
+    import re
+    clean = re.sub(r"[*_`#>\[\]]+", " ", text or "").strip()
+    clean = re.sub(r"\s+", " ", clean)
+    if len(clean) > 450:
+        cut = clean[:450]
+        last_punct = max(cut.rfind("।"), cut.rfind("."), cut.rfind("?"))
+        clean = cut[: last_punct + 1] if last_punct > 120 else cut
+
     try:
-        communicate = edge_tts.Communicate(text, voice)
+        communicate = edge_tts.Communicate(clean, voice, rate="+10%")
 
         # Collect audio chunks into memory
         audio_chunks = []

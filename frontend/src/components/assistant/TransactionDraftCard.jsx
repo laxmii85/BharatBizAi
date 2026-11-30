@@ -18,23 +18,55 @@ import { cn } from '../../utils/cn';
 
 const TRANSACTION_TYPE_OPTIONS = [
   'sale',
+  'cash_sale',
   'credit_given',
+  'credit_sale',
+  'cash_purchase',
+  'credit_purchase',
   'expense',
   'payment_received',
+  'customer_payment',
   'payment_made',
+  'supplier_payment',
+  'sales_return',
+  'purchase_return',
 ];
 
+const TYPE_LABELS_FALLBACK = {
+  cash_sale: 'Cash Sale',
+  credit_sale: 'Credit Sale (Udhaar)',
+  cash_purchase: 'Cash Purchase',
+  credit_purchase: 'Credit Purchase',
+  customer_payment: 'Customer Payment',
+  supplier_payment: 'Supplier Payment',
+  sales_return: 'Sales Return',
+  purchase_return: 'Purchase Return',
+};
+
 const PAYMENT_MODE_OPTIONS = ['cash', 'upi', 'bank', 'credit'];
+
+function getPartyName(draft) {
+  return (draft.party || draft.party_name || '').trim();
+}
+
+function getDraftDate(draft) {
+  return draft.date || draft.transaction_date || new Date().toISOString().slice(0, 10);
+}
 
 function getMissingValidationKeys(draft) {
   const missing = [];
   if (!draft.transaction_type) missing.push('transaction_type');
-  if (!(draft.party || '').trim()) missing.push('party');
+  if (
+    !getPartyName(draft) &&
+    ['credit_sale', 'credit_given', 'customer_payment', 'payment_received', 'credit_purchase', 'supplier_payment', 'payment_made'].includes(draft.transaction_type)
+  ) {
+    missing.push('party');
+  }
   const numericAmount = Number(draft.amount);
   if (!draft.amount || Number.isNaN(numericAmount) || numericAmount <= 0) {
     missing.push('amount');
   }
-  if (!draft.date) missing.push('date');
+  if (!getDraftDate(draft)) missing.push('date');
   return missing;
 }
 
@@ -222,7 +254,8 @@ export function TransactionDraftCard({
             </dt>
             <dd className="mt-0.5 text-sm font-bold text-text-primary">
               {draft.transaction_type
-                ? t(`transactionDraft.types.${draft.transaction_type}`)
+                ? TYPE_LABELS_FALLBACK[draft.transaction_type] ||
+                  t(`transactionDraft.types.${draft.transaction_type}`)
                 : '—'}
             </dd>
           </div>
@@ -241,7 +274,12 @@ export function TransactionDraftCard({
               {t('transactionDraft.fields.party')}
             </dt>
             <dd className="mt-0.5 text-sm font-semibold text-text-primary">
-              {draft.party || '—'}
+              {getPartyName(draft) || '—'}
+              {draft.existing_balance !== null && draft.existing_balance !== undefined && (
+                <span className="ml-2 text-xs font-medium text-text-secondary">
+                  (Balance: ₹{Number(draft.existing_balance).toLocaleString('en-IN')})
+                </span>
+              )}
             </dd>
           </div>
 
@@ -250,9 +288,29 @@ export function TransactionDraftCard({
               {t('transactionDraft.fields.date')}
             </dt>
             <dd className="mt-0.5 text-sm font-semibold text-text-primary">
-              {draft.date || '—'}
+              {getDraftDate(draft)}
             </dd>
           </div>
+
+          {Array.isArray(draft.items) && draft.items.length > 0 && (
+            <div className="rounded-xl bg-surface p-3 border border-border-light sm:col-span-2">
+              <dt className="mb-1.5 text-xs font-semibold text-text-secondary">
+                Items
+              </dt>
+              <dd className="space-y-1 text-xs text-text-primary">
+                {draft.items.map((it, idx) => (
+                  <div key={idx} className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {it.product_name} ({it.quantity} {it.unit || 'pcs'})
+                    </span>
+                    <span>
+                      {it.unit_price ? `₹${it.unit_price} = ₹${it.line_total ?? (it.quantity * it.unit_price)}` : 'Price pending'}
+                    </span>
+                  </div>
+                ))}
+              </dd>
+            </div>
+          )}
 
           {draft.payment_mode && (
             <div className="rounded-xl bg-surface p-3 border border-border-light">
@@ -295,7 +353,7 @@ export function TransactionDraftCard({
                 <option value="">{t('transactionDraft.selectType')}</option>
                 {TRANSACTION_TYPE_OPTIONS.map((opt) => (
                   <option key={opt} value={opt}>
-                    {t(`transactionDraft.types.${opt}`)}
+                    {TYPE_LABELS_FALLBACK[opt] || t(`transactionDraft.types.${opt}`)}
                   </option>
                 ))}
               </select>
@@ -314,15 +372,29 @@ export function TransactionDraftCard({
             <Input
               label={`${t('transactionDraft.fields.party')} *`}
               placeholder={t('transactionDraft.partyPlaceholder')}
-              value={draft.party || ''}
-              onChange={(e) => handleFieldChange('party', e.target.value)}
+              value={getPartyName(draft)}
+              onChange={(e) =>
+                onUpdateDraft({
+                  party: e.target.value,
+                  party_name: e.target.value,
+                  uiStatus: isFailed ? 'draft' : status,
+                  errorMessage: '',
+                })
+              }
             />
 
             <Input
               label={`${t('transactionDraft.fields.date')} *`}
               type="date"
-              value={draft.date || ''}
-              onChange={(e) => handleFieldChange('date', e.target.value)}
+              value={getDraftDate(draft)}
+              onChange={(e) =>
+                onUpdateDraft({
+                  date: e.target.value,
+                  transaction_date: e.target.value,
+                  uiStatus: isFailed ? 'draft' : status,
+                  errorMessage: '',
+                })
+              }
             />
 
             <div className="flex flex-col gap-1.5">

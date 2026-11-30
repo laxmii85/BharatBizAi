@@ -18,16 +18,19 @@ import re
 import tempfile
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.ai import ollama_json
 from app.db import get_db
-from app.models import Party, Transaction, User, VoiceDraft
+from app.models import Party, Product, StockMovement, Transaction, User, VoiceDraft
 from app.security import optional_current_user, optional_business_id
 from app.services import whisper_service
 from app.services import tts_service
+from app.services.business_tools import create_transaction_draft_tool
+from app.services.intent_router import detect_intents
+from app.services.nlu_helpers import resolve_party_entity
 
 logger = logging.getLogger(__name__)
 
@@ -140,7 +143,8 @@ async def transcribe(
     if ext not in allowed_exts:
         ext = ".webm"
 
-    lang: Optional[str] = None if language in ("auto", "") else language
+    req_lang = (language or "").strip().lower().split("-")[0]
+    lang: Optional[str] = req_lang if req_lang in ("hi", "gu", "en") else None
 
     tmp_path: Optional[str] = None
     try:
@@ -157,11 +161,21 @@ async def transcribe(
                 "No speech detected. Please speak clearly and try again.",
             )
 
+        if lang in ("hi", "gu", "en"):
+            final_lang = lang
+        elif any("\u0A80" <= ch <= "\u0AFF" for ch in transcript):
+            final_lang = "gu"
+        elif any("\u0900" <= ch <= "\u097F" for ch in transcript):
+            final_lang = "hi"
+        else:
+            raw_det = (result["language"] or "en").lower().split("-")[0]
+            final_lang = raw_det if raw_det in ("hi", "gu", "en") else ("hi" if raw_det == "ur" else "en")
+
         prob = float(result["language_probability"])
         return {
             "success": True,
             "transcript": transcript,
-            "language": result["language"],
+            "language": final_lang,
             "language_probability": prob,
             "low_confidence": prob < 0.55,
             "provider": "faster-whisper",
@@ -196,64 +210,79 @@ async def parse(
     u: User = Depends(optional_current_user),
 ):
     """
-    Send a transcript to Ollama for NLU extraction.
-    Falls back to regex parser if Ollama is unavailable.
-    Creates and returns a VoiceDraft (status=pending) for user confirmation.
+    Unified NLU parser sharing the same intent detection, entity resolution,
+    and product price calculation pipeline as chat.
     """
-    fallback = basic_parse(x.transcript)
-
-    system_prompt = (
-        "You are a business transaction parser for small Indian shops. "
-        "Extract a transaction from Hindi, Gujarati, or English text. "
-        "Return ONLY valid JSON with these exact keys: "
-        "intent, transaction_type, party_name, amount, description, payment_mode. "
-        "transaction_type must be one of: cash_sale, credit_sale, cash_purchase, "
-        "credit_purchase, expense, sales_return, purchase_return. "
-        "amount must be a numeric string (no currency symbol). "
-        "party_name can be null if not mentioned. "
-        "Do not invent values. If uncertain, use the fallback values provided."
-    )
-
-    try:
-        parsed = await ollama_json(system_prompt, x.transcript, fallback=fallback)
-
-        # Resolve aliases (e.g. frontend "credit_given" → "credit_sale")
-        typ = TRANSACTION_ALIASES.get(
-            parsed.get("transaction_type", ""),
-            parsed.get("transaction_type", ""),
-        )
-        if typ not in VALID_TRANSACTION_TYPES:
-            parsed = fallback
-        elif not parsed.get("amount"):
-            parsed = fallback
-        else:
-            parsed["transaction_type"] = typ
-
-    except Exception:  # pylint: disable=broad-except
-        parsed = fallback
-
     bid = optional_business_id(u, db)
+    tasks = await detect_intents(x.transcript, recent_history=None, has_pending_draft=False)
+    task = tasks[0] if tasks else {}
+    tx_type = task.get("transaction_type") or task.get("intent") or "cash_sale"
+    if tx_type not in VALID_TRANSACTION_TYPES and tx_type not in ("customer_payment", "supplier_payment"):
+        fallback = basic_parse(x.transcript)
+        tx_type = fallback["transaction_type"]
+        amount = fallback["amount"]
+        items = []
+        party_name = None
+        pmode = fallback["payment_mode"]
+    else:
+        amount = task.get("amount")
+        items = task.get("items") or []
+        party_name = task.get("party_name")
+        pmode = task.get("payment_mode") or ("credit" if "credit" in tx_type else "cash")
+
+    if bid > 0:
+        res = create_transaction_draft_tool(
+            db,
+            bid,
+            tx_type,
+            amount,
+            party_name=party_name,
+            description=x.transcript,
+            payment_mode=pmode,
+            items=items,
+            party_type=task.get("party_type"),
+            lang=task.get("language") or "en",
+        )
+        draft = res.get("draft")
+        if draft:
+            return {
+                "draft_id": draft["draft_id"],
+                "intent": draft.get("intent", "record_transaction"),
+                "transaction_type": draft["transaction_type"],
+                "party_name": draft.get("party_name"),
+                "party": draft.get("party_name"),
+                "amount": draft.get("amount"),
+                "items": draft.get("items") or [],
+                "description": draft.get("description", x.transcript),
+                "payment_mode": draft.get("payment_mode", pmode),
+                "original_transcript": x.transcript,
+                "status": draft.get("status", "pending_confirmation"),
+                "confirmation_required": True,
+                "date": draft.get("transaction_date"),
+                "missing_fields": draft.get("missing_fields") or [],
+                "message": res.get("message"),
+            }
+
+    fallback = basic_parse(x.transcript)
     draft = VoiceDraft(
         business_id=bid,
         transcript=x.transcript,
-        payload=json.dumps(parsed, ensure_ascii=False),
+        payload=json.dumps(fallback, ensure_ascii=False),
         status="pending",
     )
     db.add(draft)
     db.commit()
     db.refresh(draft)
 
-    party_name = parsed.get("party_name")
-
     return {
         "draft_id": draft.id,
-        "intent": parsed.get("intent", "record_transaction"),
-        "transaction_type": parsed["transaction_type"],
-        "party_name": party_name,
-        "party": party_name,
-        "amount": parsed["amount"],
-        "description": parsed.get("description", x.transcript),
-        "payment_mode": parsed.get("payment_mode", "cash"),
+        "intent": fallback.get("intent", "record_transaction"),
+        "transaction_type": fallback["transaction_type"],
+        "party_name": None,
+        "party": None,
+        "amount": fallback["amount"],
+        "description": fallback.get("description", x.transcript),
+        "payment_mode": fallback.get("payment_mode", "cash"),
         "original_transcript": x.transcript,
         "status": "pending_confirmation",
         "confirmation_required": True,
@@ -266,14 +295,26 @@ async def parse(
 # POST /api/voice/drafts/{did}/confirm
 # ---------------------------------------------------------------------------
 
+class ConfirmDraftIn(BaseModel):
+    transaction_type: Optional[str] = None
+    party_name: Optional[str] = None
+    party_id: Optional[int] = None
+    amount: Optional[float] = None
+    description: Optional[str] = None
+    payment_mode: Optional[str] = None
+    items: Optional[list[dict]] = None
+
+
 @router.post("/drafts/{did}/confirm")
 def confirm(
     did: int,
+    overrides: Optional[ConfirmDraftIn] = Body(default=None),
     db: Session = Depends(get_db),
     u: User = Depends(optional_current_user),
 ):
     """
     Confirm a pending VoiceDraft → create a Transaction.
+    Accepts optional inline edits from the dynamic form.
     Idempotent: returns 409 if already processed, preventing duplicate saves.
     """
     bid = optional_business_id(u, db)
@@ -285,30 +326,83 @@ def confirm(
         raise HTTPException(409, "This draft has already been processed.")
 
     payload = json.loads(draft.payload)
-
-    # Resolve party_id from name if present
-    party_id: Optional[int] = None
-    if payload.get("party_name"):
-        party = (
-            db.query(Party)
-            .filter(
-                Party.business_id == bid,
-                Party.name.ilike(payload["party_name"]),
+    if overrides:
+        if overrides.transaction_type:
+            payload["transaction_type"] = TRANSACTION_ALIASES.get(
+                overrides.transaction_type, overrides.transaction_type
             )
-            .first()
-        )
-        if party:
-            party_id = party.id
+        if overrides.party_name is not None:
+            payload["party_name"] = overrides.party_name
+        if overrides.party_id is not None:
+            payload["party_id"] = overrides.party_id
+        if overrides.amount is not None:
+            payload["amount"] = str(overrides.amount)
+            payload["missing_fields"] = [
+                f for f in (payload.get("missing_fields") or []) if f not in ("amount", "unit_price")
+            ]
+        if overrides.description is not None:
+            payload["description"] = overrides.description
+        if overrides.payment_mode is not None:
+            payload["payment_mode"] = overrides.payment_mode
+        if overrides.items is not None:
+            payload["items"] = overrides.items
 
+    if payload.get("missing_fields"):
+        raise HTTPException(422, "Draft is missing required details before confirmation.")
+
+    try:
+        amt_val = float(payload.get("amount") or 0)
+    except (TypeError, ValueError):
+        amt_val = 0
+    if amt_val <= 0:
+        raise HTTPException(422, "Draft amount must be greater than zero.")
+
+    # Resolve party_id from payload or multilingual name lookup
+    party_id: Optional[int] = payload.get("party_id")
+    if not party_id and payload.get("party_name"):
+        res = resolve_party_entity(db, bid, payload["party_name"])
+        if res["status"] == "resolved":
+            party_id = res["party"].id
+
+    tx_type = payload["transaction_type"]
     transaction = Transaction(
         business_id=bid,
         party_id=party_id,
-        transaction_type=payload["transaction_type"],
+        transaction_type=tx_type,
         amount=payload["amount"],
         description=payload.get("description", draft.transcript),
         source="voice",
     )
     db.add(transaction)
+
+    # Update inventory stock & stock movements for item-based drafts
+    for it in payload.get("items") or []:
+        prod_id = it.get("product_id")
+        qty = float(it.get("quantity") or 0)
+        if not prod_id or qty <= 0:
+            continue
+        prod = db.query(Product).filter(Product.id == prod_id, Product.business_id == bid).first()
+        if not prod:
+            continue
+        if tx_type in ("cash_sale", "credit_sale", "purchase_return"):
+            prod.stock_qty = max(0.0, float(prod.stock_qty or 0) - qty)
+            mv_type = "out"
+        elif tx_type in ("cash_purchase", "credit_purchase", "sales_return"):
+            prod.stock_qty = float(prod.stock_qty or 0) + qty
+            mv_type = "in"
+        else:
+            continue
+        db.add(
+            StockMovement(
+                business_id=bid,
+                product_id=prod.id,
+                movement_type=mv_type,
+                quantity=qty,
+                unit_cost=it.get("unit_price"),
+                notes=f"Voice/AI {tx_type} (Draft #{draft.id})",
+            )
+        )
+
     draft.status = "confirmed"
     db.commit()
     db.refresh(transaction)

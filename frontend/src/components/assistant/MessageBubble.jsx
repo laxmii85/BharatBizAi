@@ -1,5 +1,7 @@
 import { Paperclip, Sparkles, Square, User, Volume2 } from 'lucide-react';
 import { AdvisorResponseBlock } from './AdvisorResponseBlock';
+import { DynamicActionFormCard } from './DynamicActionFormCard';
+import { MarkdownText } from './MarkdownText';
 import { TransactionDraftCard } from './TransactionDraftCard';
 import { useTranslation } from '../../i18n/useTranslation';
 import { cn } from '../../utils/cn';
@@ -47,10 +49,10 @@ export function MessageBubble({
 
       <div
         className={cn(
-          'rounded-2xl border px-4 py-3',
+          'min-w-0 break-words rounded-2xl border px-3.5 py-2.5 sm:px-4 sm:py-3',
           hasRichBlock
-            ? 'w-full max-w-[92%] sm:max-w-[85%]'
-            : 'max-w-[85%] sm:max-w-[75%]',
+            ? 'w-full max-w-[calc(100%-2.75rem)] sm:max-w-[85%]'
+            : 'max-w-[calc(100%-2.75rem)] sm:max-w-[75%]',
           isUser
             ? 'border-primary/25 bg-soft-mint/70 text-text-primary'
             : 'border-border-light bg-surface text-text-primary shadow-2xs'
@@ -90,9 +92,13 @@ export function MessageBubble({
           </div>
         )}
 
-        <p className="whitespace-pre-line text-base leading-relaxed">
-          {message.text}
-        </p>
+        {isUser ? (
+          <p className="whitespace-pre-line break-words text-sm leading-relaxed sm:text-base">
+            {message.text}
+          </p>
+        ) : (
+          <MarkdownText content={message.text} />
+        )}
 
         {message.advisorData && (
           <AdvisorResponseBlock
@@ -102,16 +108,27 @@ export function MessageBubble({
           />
         )}
 
-        {message.draft && (
-          <TransactionDraftCard
-            draft={message.draft}
-            isGuest={isGuest}
-            isDuplicateSubmitted={isDuplicateSubmitted}
-            onUpdateDraft={(updates) => onUpdateDraft?.(message.id, updates)}
-            onConfirmSave={(draft) => onConfirmDraft?.(message.id, draft)}
-            onCancelDraft={() => onCancelDraft?.(message.id)}
-          />
-        )}
+        {message.draft &&
+          (['customer', 'supplier', 'product', 'inventory', 'invoice'].includes(
+            message.draft.form_type
+          ) ? (
+            <DynamicActionFormCard
+              draft={message.draft}
+              isGuest={isGuest}
+              onUpdateDraft={(updates) => onUpdateDraft?.(message.id, updates)}
+              onConfirmSave={(draft) => onConfirmDraft?.(message.id, draft)}
+              onCancelDraft={() => onCancelDraft?.(message.id)}
+            />
+          ) : (
+            <TransactionDraftCard
+              draft={message.draft}
+              isGuest={isGuest}
+              isDuplicateSubmitted={isDuplicateSubmitted}
+              onUpdateDraft={(updates) => onUpdateDraft?.(message.id, updates)}
+              onConfirmSave={(draft) => onConfirmDraft?.(message.id, draft)}
+              onCancelDraft={() => onCancelDraft?.(message.id)}
+            />
+          ))}
       </div>
 
       {isUser && (

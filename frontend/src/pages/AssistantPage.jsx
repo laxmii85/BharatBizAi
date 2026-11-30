@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Building2,
   History,
-  MessageSquareText,
   Plus,
   Smartphone,
   Sparkles,
@@ -12,13 +11,11 @@ import {
 import {
   Button,
   Card,
-  EmptyState,
   ErrorState,
   LoadingState,
 } from '../components/common';
 import {
   ChatComposer,
-  ConversationHistory,
   MessageBubble,
   SuggestedQuestions,
   VoiceHeroCard,
@@ -30,6 +27,7 @@ import { transactionDraftService } from '../services/transactionDraftService';
 import { voiceService } from '../services/voiceService';
 import { useToast } from '../hooks/useToast';
 import { useVoiceRecorder, VOICE_STATES } from '../hooks/useVoiceRecorder';
+import { useAppStore } from '../store/useAppStore';
 import { useAssistantStore } from '../store/useAssistantStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { useProfileStore } from '../store/useProfileStore';
@@ -55,16 +53,16 @@ export function AssistantPage() {
     (state) => state.openBusinessProfile
   );
 
+  const openMobileMenu = useAppStore((state) => state.openMobileMenu);
+
   const conversations = useAssistantStore((state) => state.conversations);
   const activeConversationId = useAssistantStore(
     (state) => state.activeConversationId
   );
   const isLoading = useAssistantStore((state) => state.isLoading);
-  const isHistoryLoading = useAssistantStore((state) => state.isHistoryLoading);
   const isMessagesLoading = useAssistantStore(
     (state) => state.isMessagesLoading
   );
-  const historyError = useAssistantStore((state) => state.historyError);
   const hasLoadedRemoteHistory = useAssistantStore(
     (state) => state.hasLoadedRemoteHistory
   );
@@ -85,20 +83,11 @@ export function AssistantPage() {
   const startNewConversation = useAssistantStore(
     (state) => state.startNewConversation
   );
-  const selectConversation = useAssistantStore(
-    (state) => state.selectConversation
-  );
   const loadConversations = useAssistantStore(
     (state) => state.loadConversations
   );
-  const loadConversationMessages = useAssistantStore(
-    (state) => state.loadConversationMessages
-  );
   const createRemoteConversation = useAssistantStore(
     (state) => state.createRemoteConversation
-  );
-  const deleteRemoteConversation = useAssistantStore(
-    (state) => state.deleteRemoteConversation
   );
   const syncConversationFromServer = useAssistantStore(
     (state) => state.syncConversationFromServer
@@ -119,6 +108,14 @@ export function AssistantPage() {
   const setError = useAssistantStore((state) => state.setError);
   const clearError = useAssistantStore((state) => state.clearError);
 
+  const [voiceLanguage, setVoiceLanguage] = useState(language || 'en');
+
+  useEffect(() => {
+    if (language === 'hi' || language === 'gu' || language === 'en') {
+      setVoiceLanguage(language);
+    }
+  }, [language]);
+
   const {
     voiceState,
     durationSeconds,
@@ -131,11 +128,10 @@ export function AssistantPage() {
     stopRecording,
     cancelRecording,
     resetVoice,
-  } = useVoiceRecorder({ language });
+  } = useVoiceRecorder({ language: voiceLanguage });
 
   const location = useLocation();
   const navigate = useNavigate();
-  const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
   const [playingMessageId, setPlayingMessageId] = useState(null);
   const messagesEndRef = useRef(null);
   const voiceSectionRef = useRef(null);
@@ -253,7 +249,7 @@ export function AssistantPage() {
   }) => {
     let convId = targetConversationId || activeConversation.id;
     const effectiveLanguage = queryLanguage || language;
-    const isTxn = transactionDraftService.isTransactionIntent(text);
+    const isTxn = isGuest && transactionDraftService.isTransactionIntent(text);
 
     clearError();
     setLoading(true);
@@ -524,30 +520,6 @@ export function AssistantPage() {
     } else {
       startNewConversation();
     }
-    setIsHistoryDrawerOpen(false);
-  };
-
-  const handleSelectHistory = async (convId) => {
-    selectConversation(convId);
-    setIsHistoryDrawerOpen(false);
-    if (!isGuest) {
-      const target = conversations.find((c) => c.id === convId);
-      if (target?.isRemote && !target.messagesLoaded) {
-        await loadConversationMessages(convId);
-      }
-    }
-  };
-
-  const handleDeleteConversation = async (convId) => {
-    try {
-      await deleteRemoteConversation(convId);
-    } catch {
-      showToast({
-        type: 'error',
-        title: t('assistant.errorTitle'),
-        message: 'Could not delete conversation.',
-      });
-    }
   };
 
   const businessName =
@@ -626,15 +598,19 @@ export function AssistantPage() {
       )}
 
       {/* Mobile / Tablet History & New Chat Toolbar */}
-      <div className="flex items-center justify-between gap-2 xl:hidden">
-        <Button
-          variant="outline"
-          size="sm"
-          leftIcon={History}
-          onClick={() => setIsHistoryDrawerOpen(true)}
-        >
-          {t('assistant.historyTitle')}
-        </Button>
+      <div className="flex items-center justify-between gap-2 lg:hidden">
+        {!isGuest ? (
+          <Button
+            variant="outline"
+            size="sm"
+            leftIcon={History}
+            onClick={openMobileMenu}
+          >
+            {t('assistant.historyTitle')}
+          </Button>
+        ) : (
+          <div />
+        )}
 
         <Button
           variant="secondary"
@@ -646,8 +622,8 @@ export function AssistantPage() {
         </Button>
       </div>
 
-      {/* Main Two-Column Assistant Layout */}
-      <div className="flex flex-col gap-5 xl:flex-row xl:items-start">
+      {/* Main Assistant Workspace */}
+      <div className="flex flex-col gap-4">
         {/* Primary Chat & Voice Workspace */}
         <div className="flex min-w-0 flex-1 flex-col gap-4">
           {/* Welcome Header */}
@@ -686,6 +662,8 @@ export function AssistantPage() {
               audioLevel={audioLevel}
               transcript={transcript}
               onTranscriptChange={setTranscript}
+              voiceLanguage={voiceLanguage}
+              onVoiceLanguageChange={setVoiceLanguage}
               errorKey={errorKey}
               onStartRecording={startRecording}
               onStopRecording={stopRecording}
@@ -702,12 +680,6 @@ export function AssistantPage() {
                 <BusinessCapabilityCards
                   onSelectPrompt={handleSelectPrompt}
                   disabled={isLoading}
-                />
-                <EmptyState
-                  icon={MessageSquareText}
-                  title={t('assistant.emptyTitle')}
-                  description={t('assistant.emptyDesc')}
-                  className="border-0 bg-warm-white py-6"
                 />
                 <SuggestedQuestions
                   onSelectPrompt={handleSelectPrompt}
@@ -771,70 +743,7 @@ export function AssistantPage() {
             disabled={isLoading}
           />
         </div>
-
-        {/* Desktop Conversation History Sidebar */}
-        <aside
-          aria-label={t('assistant.historyTitle')}
-          className="hidden xl:block xl:w-72 xl:shrink-0"
-        >
-          <Card title={t('assistant.historyTitle')} padding="sm">
-            <div className="max-h-[70vh]">
-              <ConversationHistory
-                conversations={conversations}
-                activeConversationId={activeConversation.id}
-                onSelectConversation={handleSelectHistory}
-                onNewChat={handleNewChat}
-                onDeleteConversation={!isGuest ? handleDeleteConversation : null}
-                isLoading={isHistoryLoading}
-                error={historyError}
-                onRetry={loadConversations}
-              />
-            </div>
-          </Card>
-        </aside>
       </div>
-
-      {/* Mobile / Tablet Slide-over History Drawer */}
-      {isHistoryDrawerOpen && (
-        <div
-          className="fixed inset-0 z-50 flex xl:hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('assistant.historyTitle')}
-        >
-          <div
-            className="fixed inset-0 bg-text-primary/45"
-            onClick={() => setIsHistoryDrawerOpen(false)}
-            aria-hidden="true"
-          />
-          <div className="relative z-10 flex h-full w-80 max-w-[85vw] flex-col bg-surface p-4 shadow-xl">
-            <div className="mb-4 flex items-center justify-between border-b border-border-light pb-3">
-              <h2 className="text-lg font-bold text-text-primary">
-                {t('assistant.historyTitle')}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setIsHistoryDrawerOpen(false)}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border-light px-3 py-1.5 text-sm font-semibold text-text-primary hover:bg-warm-white cursor-pointer"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-                <span>{t('common.close')}</span>
-              </button>
-            </div>
-
-            <ConversationHistory
-              conversations={conversations}
-              activeConversationId={activeConversation.id}
-              onSelectConversation={handleSelectHistory}
-              onNewChat={handleNewChat}
-              onDeleteConversation={!isGuest ? handleDeleteConversation : null}
-              isLoading={isHistoryLoading}
-              error={historyError}
-              onRetry={loadConversations}
-            />
-          </div>
-        </div>
-      )}
     </div>
   );
 }

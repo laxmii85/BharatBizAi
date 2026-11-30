@@ -10,7 +10,7 @@ import { BusinessProfileModal } from '../profile';
  */
 export function AppShell() {
   return (
-    <div className="flex min-h-screen overflow-x-hidden bg-warm-white text-text-primary">
+    <div className="flex min-h-screen bg-warm-white text-text-primary">
       <Sidebar />
 
       <div className="flex min-w-0 flex-1 flex-col">

@@ -1,7 +1,7 @@
 from fastapi import APIRouter,Depends,HTTPException
 from sqlalchemy.orm import Session
 from app.db import get_db
-from app.models import User,Business
+from app.models import User,Business,BusinessMember
 from app.security import hashpw,checkpw,make_token,current_user
 from pydantic import BaseModel,EmailStr
 router=APIRouter(prefix="/auth",tags=["Auth"])
@@ -18,7 +18,8 @@ def register(x:Register,db:Session=Depends(get_db)):
  if len(x.password)<8: raise HTTPException(422,"Password must contain at least 8 characters")
  if db.query(User).filter_by(email=x.email).first(): raise HTTPException(409,"Email already exists")
  u=User(name=x.name,email=x.email,password_hash=hashpw(x.password)); db.add(u); db.flush()
- db.add(Business(owner_id=u.id,name=x.business_name)); db.commit()
+ b=Business(owner_id=u.id,name=x.business_name); db.add(b); db.flush()
+ db.add(BusinessMember(user_id=u.id,business_id=b.id,role="owner")); db.commit()
  return {"access_token":make_token(u.id),"token_type":"bearer"}
 @router.post("/login")
 def login(x:Login,db:Session=Depends(get_db)):
@@ -30,6 +31,7 @@ def me(u: User = Depends(current_user)):
     digits = u.mobile_number[-10:] if u.mobile_number else None
     return {
         "id": u.id,
+        "user_id": u.user_id,
         "name": u.name,
         "fullName": u.name,
         "email": u.email,
@@ -62,9 +64,16 @@ def normalize_mobile(phone: str) -> tuple[str, str]:
 
 
 @router.post("/request-otp")
-def request_otp(data: dict):
-    normalized_phone, _ = normalize_mobile(data.get("phone", ""))
-    name = str(data.get("full_name") or "Business Owner").strip() or "Business Owner"
+def request_otp(data: dict, db: Session = Depends(get_db)):
+    normalized_phone, last10 = normalize_mobile(data.get("phone", ""))
+    legacy_email = f"91{last10}@phone.bharatbiz.local"
+    alt_legacy_email = f"{last10}@phone.bharatbiz.local"
+    existing_user = (
+        db.query(User).filter(User.mobile_number == normalized_phone).first()
+        or db.query(User).filter(User.email.in_([legacy_email, alt_legacy_email])).first()
+    )
+    raw_name = str(data.get("full_name") or "").strip()
+    name = raw_name or (existing_user.name if existing_user else "Business Owner")
     otp = f"{secrets.randbelow(900000) + 100000}"
     _otp_store[normalized_phone] = {
         "otp_hash": hashpw(otp),
@@ -75,6 +84,7 @@ def request_otp(data: dict):
         "message": "Demo OTP generated. SMS delivery is not configured.",
         "demo_otp": otp,
         "expires_in": 300,
+        "is_existing_user": bool(existing_user),
     }
 
 
@@ -93,7 +103,9 @@ def verify_otp(data: dict, db: Session = Depends(get_db)):
         or db.query(User).filter(User.email.in_([legacy_email, alt_legacy_email])).first()
     )
 
+    is_new_user = False
     if not user:
+        is_new_user = True
         user = User(
             name=item["name"],
             email=legacy_email,
@@ -103,7 +115,10 @@ def verify_otp(data: dict, db: Session = Depends(get_db)):
         )
         db.add(user)
         db.flush()
-        db.add(Business(owner_id=user.id, name=f"{item['name']} Business"))
+        biz = Business(owner_id=user.id, name=f"{item['name']} Business")
+        db.add(biz)
+        db.flush()
+        db.add(BusinessMember(user_id=user.id, business_id=biz.id, role="owner"))
         db.commit()
         db.refresh(user)
     else:
@@ -114,6 +129,20 @@ def verify_otp(data: dict, db: Session = Depends(get_db)):
         if not user.mobile_verified:
             user.mobile_verified = True
             changed = True
+        # Ensure existing user has a membership row for their business if missing
+        existing_biz = db.query(Business).filter(Business.owner_id == user.id).first()
+        if existing_biz:
+            has_member = (
+                db.query(BusinessMember)
+                .filter(
+                    BusinessMember.user_id == user.id,
+                    BusinessMember.business_id == existing_biz.id,
+                )
+                .first()
+            )
+            if not has_member:
+                db.add(BusinessMember(user_id=user.id, business_id=existing_biz.id, role="owner"))
+                changed = True
         if changed:
             db.commit()
             db.refresh(user)
@@ -122,8 +151,10 @@ def verify_otp(data: dict, db: Session = Depends(get_db)):
     return {
         "access_token": make_token(user.id),
         "token_type": "bearer",
+        "is_new_user": is_new_user,
         "user": {
             "id": user.id,
+            "user_id": user.user_id,
             "fullName": user.name,
             "phone": user.mobile_number,
             "mobileDigits": last10,

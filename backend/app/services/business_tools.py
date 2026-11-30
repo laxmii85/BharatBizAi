@@ -26,6 +26,7 @@ from app.models import (
     Transaction,
     VoiceDraft,
 )
+from app.services.nlu_helpers import resolve_party_entity, resolve_product_entity
 
 logger = logging.getLogger(__name__)
 
@@ -279,8 +280,21 @@ def get_customer_balance(db: Session, bid: int, party_name: Optional[str] = None
 
     balances = _compute_party_balances(db, bid, "customer")
     if party_name:
-        needle = party_name.strip().casefold()
-        matched = [b for b in balances if needle in b["name"].casefold()]
+        res = resolve_party_entity(db, bid, party_name, expected_type="customer")
+        if res["status"] == "resolved":
+            matched = [b for b in balances if b["party_id"] == res["party"].id]
+        elif res["status"] == "ambiguous":
+            names = ", ".join(m["name"] for m in res["matches"])
+            return {
+                "tool": "get_customer_balance",
+                "status": "needs_clarification",
+                "message": f"Multiple customers match '{party_name}': {names}. Please specify which one.",
+                "kpis": [],
+                "action_route": "/app/customers",
+                "action_label": "Open Customers",
+            }
+        else:
+            matched = []
         if not matched:
             return {
                 "tool": "get_customer_balance",
@@ -331,8 +345,21 @@ def get_supplier_balance(db: Session, bid: int, party_name: Optional[str] = None
 
     balances = _compute_party_balances(db, bid, "supplier")
     if party_name:
-        needle = party_name.strip().casefold()
-        matched = [b for b in balances if needle in b["name"].casefold()]
+        res = resolve_party_entity(db, bid, party_name, expected_type="supplier")
+        if res["status"] == "resolved":
+            matched = [b for b in balances if b["party_id"] == res["party"].id]
+        elif res["status"] == "ambiguous":
+            names = ", ".join(m["name"] for m in res["matches"])
+            return {
+                "tool": "get_supplier_balance",
+                "status": "needs_clarification",
+                "message": f"Multiple suppliers match '{party_name}': {names}. Please specify which one.",
+                "kpis": [],
+                "action_route": "/app/suppliers",
+                "action_label": "Open Suppliers",
+            }
+        else:
+            matched = []
         if not matched:
             return {
                 "tool": "get_supplier_balance",
@@ -372,6 +399,38 @@ def get_supplier_balance(db: Session, bid: int, party_name: Optional[str] = None
     }
 
 
+def _localized_msg(lang: str, hi: str, gu: str, en: str) -> str:
+    l = (lang or "en").lower().split("-")[0]
+    if l == "hi":
+        return hi
+    if l == "gu":
+        return gu
+    return en
+
+
+def clarify_transaction_direction_tool(
+    party_name: Optional[str],
+    amount: Any,
+    lang: str = "en",
+) -> dict:
+    amt = _dec(amount)
+    pname = party_name or "party"
+    amt_str = _fmt_inr(amt) if amt > 0 else ""
+    msg = _localized_msg(
+        lang,
+        hi=f"क्या आपने {pname} को {amt_str} दिए हैं (खर्च/भुगतान) या {pname} से {amt_str} प्राप्त हुए हैं?",
+        gu=f"શું તમે {pname} ને {amt_str} આપ્યા છે (ખર્ચ/ચુકવણી) કે {pname} પાસેથી {amt_str} મળ્યા છે?",
+        en=f"Did you pay {amt_str} to {pname}, or did you receive {amt_str} from {pname}?",
+    )
+    return {
+        "tool": "clarify_transaction_direction",
+        "status": "needs_clarification",
+        "missing_fields": ["transaction_direction"],
+        "message": msg,
+        "summary": msg,
+    }
+
+
 def create_transaction_draft_tool(
     db: Session,
     bid: int,
@@ -380,43 +439,225 @@ def create_transaction_draft_tool(
     party_name: Optional[str] = None,
     description: str = "",
     payment_mode: str = "cash",
+    items: Optional[list[dict]] = None,
+    party_type: Optional[str] = None,
+    lang: str = "en",
 ) -> dict:
     """Create a pending VoiceDraft for explicit user confirmation. Never posts directly."""
     if not bid or bid <= 0:
         return _guest_notice("create_transaction_draft")
 
-    amt = _dec(amount)
-    if amt <= 0:
+    expected_party_type = party_type
+    if not expected_party_type:
+        if transaction_type in ("credit_sale", "cash_sale", "customer_payment", "sales_return"):
+            expected_party_type = "customer"
+        elif transaction_type in ("credit_purchase", "cash_purchase", "supplier_payment", "purchase_return"):
+            expected_party_type = "supplier"
+
+    resolved_party = None
+    if party_name:
+        party_res = resolve_party_entity(db, bid, party_name, expected_type=expected_party_type)
+        if party_res["status"] == "resolved":
+            resolved_party = party_res["party"]
+        elif party_res["status"] == "ambiguous":
+            names = ", ".join(m["name"] for m in party_res["matches"])
+            msg = _localized_msg(
+                lang,
+                hi=f"'{party_name}' नाम से एक से अधिक खाते मिले: {names}। कृपया सही नाम बताएं।",
+                gu=f"'{party_name}' નામના એકથી વધુ ખાતા મળ્યા: {names}. કૃપા કરીને સાચું નામ જણાવો.",
+                en=f"Multiple parties match '{party_name}': {names}. Please specify which one.",
+            )
+            return {
+                "tool": "create_transaction_draft",
+                "status": "needs_clarification",
+                "missing_fields": ["party_name"],
+                "matches": party_res["matches"],
+                "message": msg,
+                "summary": msg,
+            }
+        elif party_res["status"] == "not_found" and transaction_type in (
+            "credit_sale", "customer_payment", "credit_purchase", "supplier_payment"
+        ):
+            msg = _localized_msg(
+                lang,
+                hi=f"'{party_name}' नाम का खाता डेटाबेस में नहीं मिला। क्या आप नया खाता बनाना चाहते हैं या किसी मौजूदा नाम को चुनना चाहते हैं?",
+                gu=f"'{party_name}' નામનું ખાતું ડેટાબેઝમાં મળ્યું નથી. શું તમે નવું ખાતું ઉમેરવા માંગો છો કે હાલનું નામ પસંદ કરશો?",
+                en=f"Party '{party_name}' was not found. Would you like to add them first or choose an existing party?",
+            )
+            return {
+                "tool": "create_transaction_draft",
+                "status": "needs_clarification",
+                "missing_fields": ["party_name"],
+                "message": msg,
+                "summary": msg,
+            }
+
+    resolved_items: list[dict] = []
+    missing: list[str] = []
+    computed_total = Decimal("0.00")
+    missing_price_product = None
+
+    if items and isinstance(items, list):
+        is_purchase = transaction_type in ("cash_purchase", "credit_purchase", "purchase_return")
+        for raw_item in items:
+            if not isinstance(raw_item, dict):
+                continue
+            pname = str(raw_item.get("product_name") or "").strip()
+            qty = _dec(raw_item.get("quantity") or 0)
+            if qty <= 0:
+                msg = _localized_msg(
+                    lang,
+                    hi="कृपया सही मात्रा (0 से अधिक) बताएं।",
+                    gu="કૃપા કરીને સાચો જથ્થો (0 થી વધુ) જણાવો.",
+                    en="Please provide a valid positive quantity.",
+                )
+                return {
+                    "tool": "create_transaction_draft",
+                    "status": "needs_clarification",
+                    "missing_fields": ["quantity"],
+                    "message": msg,
+                    "summary": msg,
+                }
+            unit = str(raw_item.get("unit") or "").strip()
+            explicit_price = _dec(raw_item.get("unit_price") or 0)
+
+            prod_res = resolve_product_entity(db, bid, pname)
+            if prod_res["status"] == "not_found":
+                msg = _localized_msg(
+                    lang,
+                    hi=f"'{pname}' इन्वेंटरी में नहीं मिला। क्या आप इसे नए प्रोडक्ट के रूप में जोड़ना चाहते हैं या किसी मौजूदा प्रोडक्ट को चुनना चाहते हैं?",
+                    gu=f"'{pname}' ઇન્વેન્ટરીમાં મળ્યું નથી. શું તમે તેને નવા પ્રોડક્ટ તરીકે ઉમેરવા માંગો છો કે હાલનો પ્રોડક્ટ પસંદ કરશો?",
+                    en=f"Product '{pname}' was not found in inventory. Would you like to add it or select an existing product?",
+                )
+                return {
+                    "tool": "create_transaction_draft",
+                    "status": "needs_clarification",
+                    "missing_fields": ["product_name"],
+                    "message": msg,
+                    "summary": msg,
+                }
+            if prod_res["status"] == "ambiguous":
+                names = ", ".join(m["name"] for m in prod_res["matches"])
+                msg = _localized_msg(
+                    lang,
+                    hi=f"'{pname}' के लिए एक से अधिक प्रोडक्ट मिले: {names}। कृपया सही प्रोडक्ट चुनें।",
+                    gu=f"'{pname}' માટે એકથી વધુ પ્રોડક્ટ મળ્યા: {names}. કૃપા કરીને સાચો પ્રોડક્ટ પસંદ કરો.",
+                    en=f"Multiple products match '{pname}': {names}. Please specify which one.",
+                )
+                return {
+                    "tool": "create_transaction_draft",
+                    "status": "needs_clarification",
+                    "missing_fields": ["product_name"],
+                    "matches": prod_res["matches"],
+                    "message": msg,
+                    "summary": msg,
+                }
+
+            prod = prod_res["product"]
+            db_price = _dec(prod.cost_price if is_purchase else prod.selling_price)
+            unit_price = explicit_price if explicit_price > 0 else db_price
+            final_unit = unit or prod.unit or "pcs"
+
+            if unit_price <= 0:
+                missing_price_product = prod.name
+                if "unit_price" not in missing:
+                    missing.append("unit_price")
+                resolved_items.append(
+                    {
+                        "product_id": prod.id,
+                        "product_name": prod.name,
+                        "quantity": float(qty),
+                        "unit": final_unit,
+                        "unit_price": None,
+                        "line_total": None,
+                    }
+                )
+            else:
+                line_total = (qty * unit_price).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                computed_total += line_total
+                resolved_items.append(
+                    {
+                        "product_id": prod.id,
+                        "product_name": prod.name,
+                        "quantity": float(qty),
+                        "unit": final_unit,
+                        "unit_price": float(unit_price),
+                        "line_total": float(line_total),
+                    }
+                )
+
+    amt = computed_total if computed_total > 0 else _dec(amount)
+    if amt <= 0 and "unit_price" not in missing:
+        msg = _localized_msg(
+            lang,
+            hi=f"कितने रुपये का लेन-देन दर्ज करना है?",
+            gu=f"કેટલા રૂપિયાનો વ્યવહાર નોંધવો છે?",
+            en="Please specify the amount for this transaction.",
+        )
         return {
             "tool": "create_transaction_draft",
             "status": "needs_clarification",
             "missing_fields": ["amount"],
-            "message": "Please specify a valid positive amount for this transaction.",
+            "message": msg,
+            "summary": msg,
         }
 
-    resolved_party = None
-    if party_name:
-        needle = party_name.strip().casefold()
-        parties = db.query(Party).filter(Party.business_id == bid).all()
-        for p in parties:
-            if needle in p.name.casefold():
-                resolved_party = p
+    if transaction_type in ("credit_sale", "customer_payment", "credit_purchase", "supplier_payment") and not (
+        resolved_party or party_name
+    ):
+        missing.append("party_name")
+
+    if resolved_items and "unit_price" not in missing:
+        item_desc = ", ".join(
+            f"{it['quantity']:g} {it['unit']} {it['product_name']} @ ₹{it['unit_price']:g}"
+            for it in resolved_items
+        )
+        final_desc = f"{item_desc} ({transaction_type.replace('_', ' ')})"
+    else:
+        final_desc = description or f"{transaction_type} of {_fmt_inr(amt)}"
+
+    if transaction_type in ("cash_sale", "credit_sale", "sales_return"):
+        form_type, module_name = "sales", "sales"
+    elif transaction_type in ("cash_purchase", "credit_purchase", "purchase_return"):
+        form_type, module_name = "purchase", "purchases"
+    elif transaction_type == "customer_payment":
+        form_type, module_name = "customer_payment", "khata"
+    elif transaction_type == "supplier_payment":
+        form_type, module_name = "supplier_payment", "suppliers"
+    else:
+        form_type, module_name = "expense", "expenses"
+
+    existing_balance = None
+    if resolved_party:
+        balances = _compute_party_balances(db, bid, expected_party_type)
+        for bal in balances:
+            if bal["party_id"] == resolved_party.id:
+                existing_balance = float(
+                    bal["payable"] if expected_party_type == "supplier" else bal["receivable"]
+                )
                 break
 
     payload = {
         "intent": "record_transaction",
+        "form_type": form_type,
+        "module": module_name,
+        "action_type": "open_form",
         "transaction_type": transaction_type,
         "party_name": resolved_party.name if resolved_party else party_name,
         "party_id": resolved_party.id if resolved_party else None,
-        "amount": str(amt),
-        "description": description or f"{transaction_type} of {_fmt_inr(amt)}",
+        "existing_balance": existing_balance,
+        "amount": str(amt) if amt > 0 else "0",
+        "items": resolved_items,
+        "description": final_desc,
         "payment_mode": payment_mode or ("credit" if "credit" in transaction_type else "cash"),
         "transaction_date": date.today().isoformat(),
+        "date": date.today().isoformat(),
+        "missing_fields": missing,
     }
 
     draft = VoiceDraft(
         business_id=bid,
-        transcript=description or f"{transaction_type} {amt}",
+        transcript=description or final_desc,
         payload=json.dumps(payload, ensure_ascii=False),
         status="pending",
     )
@@ -424,17 +665,23 @@ def create_transaction_draft_tool(
     db.commit()
     db.refresh(draft)
 
-    missing = []
-    if transaction_type in ("credit_sale", "customer_payment", "credit_purchase", "supplier_payment") and not payload["party_name"]:
-        missing.append("party_name")
+    clarification_msg = None
+    if "unit_price" in missing and missing_price_product:
+        clarification_msg = _localized_msg(
+            lang,
+            hi=f"{missing_price_product} का selling price उपलब्ध नहीं है। प्रति यूनिट कितनी कीमत रखनी है?",
+            gu=f"{missing_price_product} ની વેચાણ કિંમત ઉપલબ્ધ નથી. પ્રતિ યુનિટ કેટલી કિંમત રાખવી છે?",
+            en=f"Selling price for {missing_price_product} is not set. What unit price should be used?",
+        )
 
     return {
         "tool": "create_transaction_draft",
         "status": "needs_clarification" if missing else "pending_confirmation",
+        "message": clarification_msg,
+        "summary": clarification_msg,
         "draft": {
             "draft_id": draft.id,
             "status": "needs_clarification" if missing else "pending_confirmation",
-            "missing_fields": missing,
             **payload,
         },
     }
@@ -450,7 +697,14 @@ def get_inventory_summary(db: Session, bid: int, product_name: Optional[str] = N
 
     q = db.query(Product).filter(Product.business_id == bid)
     if product_name:
-        products = [p for p in q.all() if product_name.strip().casefold() in p.name.casefold()]
+        res = resolve_product_entity(db, bid, product_name)
+        if res["status"] == "resolved":
+            products = [res["product"]]
+        elif res["status"] == "ambiguous":
+            ids = {m["id"] for m in res["matches"]}
+            products = [p for p in q.all() if p.id in ids]
+        else:
+            products = []
     else:
         products = q.order_by(Product.name.asc()).all()
 
@@ -787,18 +1041,54 @@ def create_invoice_draft_tool(
     if not parsed_items and amount_hint:
         amt = _dec(amount_hint)
         if amt > 0:
-            parsed_items = [{"name": "Goods / Services", "quantity": 1, "unit_price": str(amt), "tax_rate": 0}]
+            parsed_items = [{"name": "Goods / Services", "quantity": 1, "unit": "pcs", "unit_price": str(amt), "tax_rate": 0}]
 
-    if not parsed_items:
-        return {
-            "tool": "create_invoice_draft",
-            "status": "needs_clarification",
-            "missing_fields": ["items"],
-            "customer_name": party.name if party else clean_customer,
-            "message": f"I found customer '{party.name if party else clean_customer}'. Please tell me the item names, quantities, unit prices, and GST rate to build the invoice draft.",
-            "action_route": "/app/invoices",
-            "action_label": "Create in Invoices",
-        }
+    resolved_rows = []
+    for raw_it in parsed_items:
+        iname = str(raw_it.get("name") or raw_it.get("product_name") or "").strip()
+        qty = float(raw_it.get("quantity") or 1)
+        prod_res = resolve_product_entity(db, bid, iname) if iname else {"status": "not_found"}
+        prod = prod_res.get("product") if prod_res.get("status") == "resolved" else None
+        price = float(raw_it.get("unit_price") or (prod.selling_price if prod else 0) or 0)
+        tax = float(raw_it.get("tax_rate") or (prod.gst_rate if prod else 0) or 0)
+        resolved_rows.append(
+            {
+                "product_id": prod.id if prod else None,
+                "name": prod.name if prod else (iname or "Item"),
+                "quantity": qty,
+                "unit": raw_it.get("unit") or (prod.unit if prod else "pcs"),
+                "unit_price": price,
+                "tax_rate": tax,
+            }
+        )
+
+    if not resolved_rows:
+        resolved_rows = [{"product_id": None, "name": "", "quantity": 1, "unit": "pcs", "unit_price": 0, "tax_rate": 0}]
+
+    invoice_draft = {
+        "draft_id": f"invoice-{int(datetime.utcnow().timestamp() * 1000)}",
+        "form_type": "invoice",
+        "module": "invoices",
+        "action_type": "open_form",
+        "intent": "create_invoice",
+        "party_id": party.id if party else None,
+        "customer_name": party.name if party else clean_customer,
+        "customer_phone": party.phone if party else "",
+        "invoice_date": date.today().isoformat(),
+        "items": resolved_rows,
+        "notes": "",
+        "status": "pending_confirmation",
+        "missing_fields": [],
+    }
+    return {
+        "tool": "create_invoice_draft",
+        "status": "pending_confirmation",
+        "action_type": "open_form",
+        "module": "invoices",
+        "message": f"I've opened the Invoice Draft form for '{invoice_draft['customer_name']}'. You can edit items, rates, and GST before saving.",
+        "summary": f"Invoice Draft ready for {invoice_draft['customer_name']}.",
+        "draft": invoice_draft,
+    }
 
     subtotal = Decimal("0.00")
     tax_amount = Decimal("0.00")
@@ -914,44 +1204,211 @@ def generate_business_report_tool(db: Session, bid: int, report_type: str = "sum
 
 VERIFIED_SCHEMES = [
     {
-        "id": "scheme-mudra",
-        "name": "Pradhan Mantri MUDRA Yojana (PMMY)",
-        "category": "loan",
-        "description": "Collateral-free micro and small business loans (Shishu up to ₹50k, Kishore up to ₹5L, Tarun up to ₹10L) via banks and NBFCs.",
-        "eligibility": "Indian non-corporate small businesses in manufacturing, trading, retail, or services.",
-        "required_documents": ["Aadhaar Card & PAN Card", "Proof of shop/business address", "Bank statements", "Business plan/quotation"],
-        "official_url": "https://www.mudra.org.in/",
-        "last_verified_at": "2026-11-01",
-    },
-    {
         "id": "scheme-udyam",
         "name": "Udyam Registration (MSME)",
-        "category": "registration",
-        "description": "Free, paperless government registration for Micro, Small, and Medium Enterprises enabling priority sector lending and tender benefits.",
-        "eligibility": "Micro, small, or medium enterprises in manufacturing, trading, or services in India.",
-        "required_documents": ["Aadhaar number of proprietor/partner", "PAN number", "Bank account details", "GSTIN (if applicable)"],
+        "ministry": "Ministry of Micro, Small and Medium Enterprises (MSME)",
+        "category": "MSME Registration",
+        "description": "Free, paperless official government registration for Micro, Small, and Medium Enterprises, enabling MSME recognition and access to priority sector lending.",
+        "target_beneficiaries": "Micro, small, and medium enterprises in manufacturing, trading, or services in India.",
+        "eligibility": "Proprietors, partnerships, or companies operating an eligible micro/small/medium enterprise with Aadhaar and PAN.",
+        "potential_benefits": "Official MSME Udyam Certificate, priority sector bank lending eligibility, and protection against delayed payments.",
+        "required_documents": [
+            "Aadhaar number of proprietor / authorized signatory",
+            "PAN number",
+            "Business bank account details",
+            "GSTIN (if applicable)",
+        ],
+        "application_process": "Register online free of cost on the official Udyam portal using Aadhaar OTP verification.",
         "official_url": "https://udyamregistration.gov.in/",
-        "last_verified_at": "2026-11-01",
+        "source_url": "https://udyamregistration.gov.in/",
+        "last_verified_at": "2026-11-30",
+        "availability_status": "Active / Applications available",
+        "relevant_business_categories": ["Retail", "Wholesale", "Manufacturing", "Services"],
+        "preliminary_match_status": "potential_match",
+        "preliminary_match_note": "Relevant for retail grocery micro-enterprises seeking official MSME recognition. Complete registration directly on udyamregistration.gov.in.",
     },
     {
-        "id": "scheme-svanidhi",
-        "name": "PM SVANidhi Scheme",
-        "category": "working_capital",
-        "description": "Affordable working capital micro-credit facility for urban and semi-urban street vendors with interest subsidy.",
-        "eligibility": "Street vendors with Certificate of Vending or Letter of Recommendation.",
-        "required_documents": ["Certificate of Vending / Letter of Recommendation", "Aadhaar Card", "Bank passbook"],
-        "official_url": "https://pmsvanidhi.mohua.gov.in/",
-        "last_verified_at": "2026-11-01",
+        "id": "scheme-mudra",
+        "name": "Pradhan Mantri MUDRA Yojana (PMMY)",
+        "ministry": "Ministry of Finance, Government of India",
+        "category": "Micro-Enterprise Credit",
+        "description": "Collateral-free micro-credit loans (Shishu, Kishore, Tarun) through scheduled commercial banks, RRBs, NBFCs, and MFIs for non-corporate small businesses.",
+        "target_beneficiaries": "Non-corporate, non-farm small/micro enterprises including retail shops, traders, and service units.",
+        "eligibility": "Indian small business owners with a viable business plan and satisfactory credit assessment by the lending institution.",
+        "potential_benefits": "Collateral-free working capital or term loan facility subject to bank underwriting and lender terms.",
+        "required_documents": [
+            "Aadhaar Card & PAN Card",
+            "Proof of shop/business address",
+            "Bank account statements",
+            "Quotations or working capital requirement details",
+        ],
+        "application_process": "Apply through a participating bank/NBFC branch or the JanSamarth / official MUDRA channels.",
+        "official_url": "https://www.mudra.org.in/",
+        "source_url": "https://www.mudra.org.in/",
+        "last_verified_at": "2026-11-30",
+        "availability_status": "Active scheme / application window to be checked",
+        "relevant_business_categories": ["Retail", "Trading", "Manufacturing", "Services"],
+        "preliminary_match_status": "potential_match",
+        "preliminary_match_note": "Relevant micro-enterprise credit option for a retail grocery store, subject to bank assessment. Approval is not guaranteed.",
     },
     {
         "id": "scheme-cgtmse",
-        "name": "CGTMSE Credit Guarantee Scheme",
-        "category": "guarantee",
-        "description": "Credit guarantee cover for collateral-free term loans and working capital facilities for MSMEs through member lending institutions.",
-        "eligibility": "New and existing Micro and Small Enterprises in manufacturing or service activities.",
-        "required_documents": ["Udyam Registration", "PAN & KYC", "Project report & financial statements"],
+        "name": "Credit Guarantee Scheme for Micro & Small Enterprises (CGTMSE)",
+        "ministry": "Ministry of MSME & SIDBI",
+        "category": "Credit Guarantee",
+        "description": "Provides credit guarantee cover to Member Lending Institutions (banks/NBFCs) for collateral-free loans extended to eligible Micro and Small Enterprises.",
+        "target_beneficiaries": "New and existing Micro and Small Enterprises seeking collateral-free bank credit.",
+        "eligibility": "MSEs meeting lender norms and CGTMSE coverage guidelines through a participating Member Lending Institution.",
+        "potential_benefits": "Enables banks to extend collateral-free credit facilities backed by CGTMSE guarantee (not a direct cash subsidy).",
+        "required_documents": [
+            "Udyam Registration Certificate",
+            "KYC (Aadhaar / PAN)",
+            "Business financial statements / bank statements",
+        ],
+        "application_process": "Routed directly by your lending bank/NBFC when applying for a collateral-free MSE loan.",
         "official_url": "https://www.cgtmse.in/",
-        "last_verified_at": "2026-11-01",
+        "source_url": "https://www.cgtmse.in/",
+        "last_verified_at": "2026-11-30",
+        "availability_status": "Active scheme / application window to be checked",
+        "relevant_business_categories": ["Retail", "Manufacturing", "Services"],
+        "preliminary_match_status": "potential_match",
+        "preliminary_match_note": "Credit guarantee mechanism used by banks for MSE loans rather than a direct subsidy. Check coverage with your bank.",
+    },
+    {
+        "id": "scheme-gjcgs",
+        "name": "Gujarat Credit Guarantee Scheme (GjCGS) / CGTMSE Hybrid",
+        "ministry": "CGTMSE & Government of Gujarat",
+        "category": "State Credit Guarantee",
+        "description": "State-supported credit guarantee framework operated in coordination with CGTMSE to strengthen collateral-free credit access for eligible Gujarat MSEs.",
+        "target_beneficiaries": "Eligible Micro and Small Enterprises located in Gujarat.",
+        "eligibility": "Gujarat-based MSEs applying through participating Member Lending Institutions as per active state/CGTMSE norms.",
+        "potential_benefits": "Additional credit guarantee support for eligible Gujarat MSE borrowers (subject to lender and scheme guidelines).",
+        "required_documents": [
+            "Udyam Registration (Gujarat address)",
+            "KYC & bank statements",
+            "Loan application through participating bank",
+        ],
+        "application_process": "Verify active Gujarat guarantee coverage and apply through a participating bank in Gujarat.",
+        "official_url": "https://www.cgtmse.in/",
+        "source_url": "https://www.cgtmse.in/",
+        "last_verified_at": "2026-11-30",
+        "availability_status": "Active scheme / application window to be checked",
+        "relevant_business_categories": ["Retail", "Manufacturing", "Services"],
+        "preliminary_match_status": "potential_match",
+        "preliminary_match_note": "Potentially relevant for Ahmedabad/Gujarat MSEs seeking bank credit; confirm current applicability with your bank and cgtmse.in.",
+    },
+    {
+        "id": "scheme-pmegp",
+        "name": "Prime Minister's Employment Generation Programme (PMEGP)",
+        "ministry": "Ministry of MSME (implemented via KVIC)",
+        "category": "New Enterprise Subsidy",
+        "description": "Credit-linked subsidy programme for setting up new self-employment micro-enterprises in manufacturing and eligible service/business sectors.",
+        "target_beneficiaries": "Individuals above 18 years establishing a NEW micro-enterprise project.",
+        "eligibility": "Principally for new projects (existing units that have already availed subsidy or are established retail shops are generally not eligible unless meeting specific guidelines).",
+        "potential_benefits": "Margin money subsidy on project cost for eligible new enterprises, subject to KVIC/bank approval.",
+        "required_documents": [
+            "Aadhaar & PAN",
+            "Detailed Project Report (DPR)",
+            "Educational / EDP training certificates (if applicable)",
+        ],
+        "application_process": "Apply online on the official PMEGP e-Portal.",
+        "official_url": "https://pmegp.msme.gov.in/",
+        "source_url": "https://pmegp.msme.gov.in/",
+        "last_verified_at": "2026-11-30",
+        "availability_status": "Active scheme / application window to be checked",
+        "relevant_business_categories": ["New Manufacturing", "New Services"],
+        "preliminary_match_status": "review_needed",
+        "preliminary_match_note": "PMEGP is principally for setting up NEW micro-enterprise projects, not automatically an existing retail grocery shop.",
+    },
+    {
+        "id": "scheme-pmfme",
+        "name": "Pradhan Mantri Formalisation of Micro Food Processing Enterprises (PMFME)",
+        "ministry": "Ministry of Food Processing Industries (MoFPI)",
+        "category": "Food Processing",
+        "description": "Supports upgradation and formalisation of micro food-processing enterprises through credit-linked capital subsidy, branding, and technical support.",
+        "target_beneficiaries": "Existing or new micro food-processing units (e.g., spice grinding, flour mill, pickle/papad manufacturing, dairy processing).",
+        "eligibility": "Enterprises actively engaged in eligible food processing activities (pure retail grocery trading without processing does not qualify).",
+        "potential_benefits": "Credit-linked subsidy and capacity-building support for qualifying food-processing units.",
+        "required_documents": [
+            "Udyam Registration & FSSAI registration/license",
+            "KYC & bank details",
+            "Food processing project proposal",
+        ],
+        "application_process": "Check current state nodal agency window and apply via the official MoFPI / PMFME portal.",
+        "official_url": "https://mofpi.gov.in/schemes/pmfme",
+        "source_url": "https://mofpi.gov.in/schemes/pmfme",
+        "last_verified_at": "2026-11-30",
+        "availability_status": "Active scheme / application window to be checked",
+        "relevant_business_categories": ["Food Processing"],
+        "preliminary_match_status": "review_needed",
+        "preliminary_match_note": "Relevant primarily to eligible food-processing units; an ordinary grocery retailer without food-processing activity may not qualify.",
+    },
+    {
+        "id": "scheme-vishwakarma",
+        "name": "PM Vishwakarma Scheme",
+        "ministry": "Ministry of MSME, Government of India",
+        "category": "Artisan & Craft Support",
+        "description": "End-to-end support for traditional artisans and craftspeople across 18 designated trades including carpentry, tailoring, blacksmithing, and pottery.",
+        "target_beneficiaries": "Self-employed traditional artisans and craftspeople working with hands and tools in designated trades.",
+        "eligibility": "Restricted to 18 notified traditional artisan/craft trades; general retail shopkeeping is not a covered trade.",
+        "potential_benefits": "Skill training, toolkit incentive, and collateral-free credit support for eligible artisans.",
+        "required_documents": [
+            "Aadhaar Card",
+            "Mobile number & Bank details",
+            "Ration card / family details",
+        ],
+        "application_process": "Register through Common Service Centres (CSC) on the PM Vishwakarma portal.",
+        "official_url": "https://pmvishwakarma.gov.in/",
+        "source_url": "https://pmvishwakarma.gov.in/",
+        "last_verified_at": "2026-11-30",
+        "availability_status": "Active scheme / application window to be checked",
+        "relevant_business_categories": ["Traditional Artisans"],
+        "preliminary_match_status": "review_needed",
+        "preliminary_match_note": "Applies only to 18 designated traditional artisan trades, not general grocery retailing.",
+    },
+    {
+        "id": "scheme-zed",
+        "name": "MSME Sustainable (ZED) Certification Scheme",
+        "ministry": "Ministry of MSME, Government of India",
+        "category": "Quality & Sustainability Certification",
+        "description": "Encourages manufacturing MSMEs to adopt Zero Defect Zero Effect practices with Bronze, Silver, and Gold certification tiers and certification cost subsidies.",
+        "target_beneficiaries": "Udyam-registered manufacturing MSMEs.",
+        "eligibility": "Requires active Udyam Registration in the manufacturing sector.",
+        "potential_benefits": "Subsidy on ZED certification cost and quality/environmental compliance recognition.",
+        "required_documents": [
+            "Udyam Registration (Manufacturing NIC code)",
+            "ZED Pledge confirmation",
+        ],
+        "application_process": "Take the ZED Pledge and apply online on zed.msme.gov.in.",
+        "official_url": "https://zed.msme.gov.in/",
+        "source_url": "https://zed.msme.gov.in/",
+        "last_verified_at": "2026-11-30",
+        "availability_status": "Active / Applications available",
+        "relevant_business_categories": ["Manufacturing"],
+        "preliminary_match_status": "review_needed",
+        "preliminary_match_note": "Designed for Udyam-registered manufacturing MSMEs; pure retail grocery stores are generally not eligible.",
+    },
+    {
+        "id": "scheme-gujarat-ic",
+        "name": "Gujarat MSME & Industries Commissionerate Schemes",
+        "ministry": "Industries & Mines Department, Government of Gujarat",
+        "category": "Gujarat State MSME Portal",
+        "description": "Official portal for Gujarat state MSME policies, Government Resolutions (GRs), Market Development Assistance, and technology/digitalization support.",
+        "target_beneficiaries": "Gujarat-based manufacturing, value-addition, and specified service MSMEs.",
+        "eligibility": "Core industrial capital/interest subsidies target manufacturing & specified services; pure B2C retail trading is generally excluded unless covered by a specific GR.",
+        "potential_benefits": "Access to official Gujarat GRs, Market Development Assistance, and state-level MSME support programs.",
+        "required_documents": [
+            "Udyam Registration (Gujarat)",
+            "PAN, GSTIN & Business address proof",
+        ],
+        "application_process": "Please verify active scheme windows and Government Resolutions directly on the official Gujarat Industries Commissionerate portal.",
+        "official_url": "https://ic.gujarat.gov.in/",
+        "source_url": "https://msme.gujarat.gov.in/",
+        "last_verified_at": "2026-11-30",
+        "availability_status": "Active scheme / application window to be checked",
+        "relevant_business_categories": ["Manufacturing", "Services", "MSMEs in Gujarat"],
+        "preliminary_match_status": "review_needed",
+        "preliminary_match_note": "Verify on official portal: standard Gujarat industrial subsidies exclude standalone retail shops, though specific digital or vendor programs may apply.",
     },
 ]
 
@@ -961,17 +1418,24 @@ def search_government_schemes_tool(db: Session, bid: int, query: str = "") -> di
     q = (query or "").casefold()
     matched = [
         s for s in VERIFIED_SCHEMES
-        if not q or any(w in (s["name"] + " " + s["description"] + " " + s["category"]).casefold() for w in q.split() if len(w) > 2)
+        if not q or any(
+            w in (s["name"] + " " + s["description"] + " " + s["category"] + " " + s["ministry"]).casefold()
+            for w in q.split() if len(w) > 2
+        )
     ] or VERIFIED_SCHEMES
 
     return {
         "tool": "search_government_schemes",
         "status": "ok",
-        "business_state": biz.state if biz else None,
-        "items": matched[:4],
-        "sources": [{"label": s["name"], "url": s["official_url"], "last_verified_at": s["last_verified_at"]} for s in matched[:4]],
+        "business_name": biz.name if biz else None,
+        "business_state": biz.state if biz else "Gujarat",
+        "items": matched,
+        "sources": [
+            {"label": s["name"], "url": s["official_url"], "last_verified_at": s["last_verified_at"]}
+            for s in matched[:5]
+        ],
         "evidence": [
-            {"label": "Note", "detail": "Shows potential eligibility only; final approval is determined by the official portal or lending bank."},
+            {"label": "Disclaimer", "detail": "Shows preliminary applicability only; verify current window and eligibility on the official government portal."},
         ],
         "action_route": "/app/schemes",
         "action_label": "Explore Govt Schemes",
@@ -1070,6 +1534,167 @@ def resolve_navigation_action(target: str) -> dict:
 # 11. Multi-Turn Draft Correction
 # ---------------------------------------------------------------------------
 
+def create_party_draft_tool(
+    db: Session,
+    bid: int,
+    party_type: str = "customer",
+    party_name: Optional[str] = None,
+    phone: Optional[str] = None,
+    notes: str = "",
+    lang: str = "en",
+) -> dict:
+    """Return a structured Customer or Supplier form draft for in-chat confirmation."""
+    if not bid or bid <= 0:
+        return _guest_notice(f"create_{party_type}")
+
+    clean_type = "supplier" if party_type == "supplier" else "customer"
+    missing = [] if (party_name or "").strip() else ["name"]
+    draft_id = f"party-{clean_type}-{int(datetime.utcnow().timestamp() * 1000)}"
+    draft = {
+        "draft_id": draft_id,
+        "form_type": clean_type,
+        "module": "suppliers" if clean_type == "supplier" else "customers",
+        "action_type": "open_form",
+        "intent": f"create_{clean_type}",
+        "party_type": clean_type,
+        "name": (party_name or "").strip(),
+        "phone": (phone or "").strip(),
+        "email": "",
+        "address": "",
+        "notes": notes or "",
+        "status": "needs_clarification" if missing else "pending_confirmation",
+        "missing_fields": missing,
+    }
+    msg = _localized_msg(
+        lang,
+        hi=f"{'सप्लायर' if clean_type == 'supplier' else 'ग्राहक'} जोड़ने का फॉर्म नीचे तैयार है। कृपया विवरण जांचें और सेव करें।",
+        gu=f"{'સપ્લાયર' if clean_type == 'supplier' else 'ગ્રાહક'} ઉમેરવાનું ફોર્મ નીચે તૈયાર છે. કૃપા કરીને વિગતો તપાસીને સેવ કરો.",
+        en=f"I've opened the Add {clean_type.title()} form below. Please review and confirm to save.",
+    )
+    return {
+        "tool": f"create_{clean_type}_draft",
+        "status": draft["status"],
+        "action_type": "open_form",
+        "module": draft["module"],
+        "message": msg,
+        "summary": msg,
+        "draft": draft,
+    }
+
+
+def create_product_draft_tool(
+    db: Session,
+    bid: int,
+    product_name: Optional[str] = None,
+    selling_price: Optional[Any] = None,
+    cost_price: Optional[Any] = None,
+    stock_qty: Optional[Any] = None,
+    unit: str = "pcs",
+    gst_rate: Optional[Any] = None,
+    lang: str = "en",
+) -> dict:
+    """Return a structured Add Product form draft for in-chat confirmation."""
+    if not bid or bid <= 0:
+        return _guest_notice("create_product")
+
+    missing = [] if (product_name or "").strip() else ["name"]
+    draft_id = f"product-{int(datetime.utcnow().timestamp() * 1000)}"
+    draft = {
+        "draft_id": draft_id,
+        "form_type": "product",
+        "module": "products",
+        "action_type": "open_form",
+        "intent": "create_product",
+        "name": (product_name or "").strip(),
+        "category": "General",
+        "selling_price": str(_dec(selling_price)) if selling_price else "",
+        "cost_price": str(_dec(cost_price)) if cost_price else "",
+        "stock_qty": str(_dec(stock_qty)) if stock_qty else "0",
+        "unit": unit or "pcs",
+        "gst_rate": str(_dec(gst_rate)) if gst_rate else "0",
+        "low_stock_threshold": "5",
+        "status": "needs_clarification" if missing else "pending_confirmation",
+        "missing_fields": missing,
+    }
+    msg = _localized_msg(
+        lang,
+        hi="नया प्रोडक्ट जोड़ने का फॉर्म नीचे तैयार है। कृपया कीमत और स्टॉक जांचकर सेव करें।",
+        gu="નવો પ્રોડક્ટ ઉમેરવાનું ફોર્મ નીચે તૈયાર છે. કૃપા કરીને કિંમત અને સ્ટોક તપાસીને સેવ કરો.",
+        en="I've opened the Add Product form below. Please review the details and confirm to save.",
+    )
+    return {
+        "tool": "create_product_draft",
+        "status": draft["status"],
+        "action_type": "open_form",
+        "module": "products",
+        "message": msg,
+        "summary": msg,
+        "draft": draft,
+    }
+
+
+def create_inventory_draft_tool(
+    db: Session,
+    bid: int,
+    movement_type: str = "adjustment",
+    product_name: Optional[str] = None,
+    quantity: Optional[Any] = None,
+    unit: Optional[str] = None,
+    reason: str = "",
+    lang: str = "en",
+) -> dict:
+    """Return a structured Inventory Stock Movement form draft for in-chat confirmation."""
+    if not bid or bid <= 0:
+        return _guest_notice("inventory_adjustment")
+
+    resolved_prod = None
+    if product_name:
+        res = resolve_product_entity(db, bid, product_name)
+        if res["status"] == "resolved":
+            resolved_prod = res["product"]
+
+    missing = []
+    if not resolved_prod:
+        missing.append("product_id")
+    qty_val = _dec(quantity)
+    if qty_val <= 0:
+        missing.append("quantity")
+
+    draft_id = f"inv-{int(datetime.utcnow().timestamp() * 1000)}"
+    draft = {
+        "draft_id": draft_id,
+        "form_type": "inventory",
+        "module": "inventory",
+        "action_type": "open_form",
+        "intent": f"stock_{movement_type}" if movement_type in ("in", "out") else "stock_adjustment",
+        "product_id": resolved_prod.id if resolved_prod else None,
+        "product_name": resolved_prod.name if resolved_prod else (product_name or ""),
+        "current_stock": float(resolved_prod.stock_qty or 0) if resolved_prod else None,
+        "movement_type": movement_type if movement_type in ("in", "out", "adjustment") else "adjustment",
+        "quantity": str(qty_val) if qty_val > 0 else "",
+        "unit": unit or (resolved_prod.unit if resolved_prod else "pcs"),
+        "notes": reason or "",
+        "date": date.today().isoformat(),
+        "status": "needs_clarification" if missing else "pending_confirmation",
+        "missing_fields": missing,
+    }
+    msg = _localized_msg(
+        lang,
+        hi="इन्वेंटरी स्टॉक अपडेट फॉर्म नीचे तैयार है। कृपया विवरण जांचकर कन्फर्म करें।",
+        gu="ઇન્વેન્ટરી સ્ટોક અપડેટ ફોર્મ નીચે તૈયાર છે. કૃપા કરીને વિગતો તપાસીને કન્ફર્મ કરો.",
+        en="I've opened the Inventory Stock Movement form below. Please review and confirm.",
+    )
+    return {
+        "tool": "create_inventory_draft",
+        "status": draft["status"],
+        "action_type": "open_form",
+        "module": "inventory",
+        "message": msg,
+        "summary": msg,
+        "draft": draft,
+    }
+
+
 def apply_draft_correction_tool(
     db: Session,
     bid: int,
@@ -1091,22 +1716,50 @@ def apply_draft_correction_tool(
         }
 
     payload = json.loads(draft.payload)
+    missing_fields = list(payload.get("missing_fields") or [])
     orig_amount = _dec(payload.get("amount", 0))
-    if new_amount is not None and _dec(new_amount) > 0:
-        orig_amount = _dec(new_amount)
 
-    adv = _dec(advance_paid) if advance_paid is not None else Decimal("0.00")
-    if adv > 0 and adv < orig_amount:
-        remaining = (orig_amount - adv).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
-        payload["original_amount"] = str(orig_amount)
-        payload["advance_paid"] = str(adv)
-        payload["amount"] = str(remaining)
-        payload["description"] = f"{payload.get('description', 'Credit sale')} (Total {_fmt_inr(orig_amount)}, Advance {_fmt_inr(adv)}, Net {_fmt_inr(remaining)})"
+    # Handle multi-turn unit_price clarification on pending item drafts
+    if "unit_price" in missing_fields and new_amount is not None and _dec(new_amount) > 0:
+        unit_price_val = _dec(new_amount)
+        items = payload.get("items") or []
+        total = Decimal("0.00")
+        for it in items:
+            if it.get("unit_price") is None:
+                it["unit_price"] = float(unit_price_val)
+                line_total = (_dec(it.get("quantity", 1)) * unit_price_val).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+                it["line_total"] = float(line_total)
+            total += _dec(it.get("line_total") or 0)
+        payload["items"] = items
+        payload["amount"] = str(total if total > 0 else unit_price_val)
+        payload["missing_fields"] = [f for f in missing_fields if f != "unit_price"]
+        if items:
+            item_desc = ", ".join(
+                f"{it['quantity']:g} {it['unit']} {it['product_name']} @ ₹{it['unit_price']:g}"
+                for it in items
+            )
+            payload["description"] = f"{item_desc} ({payload.get('transaction_type', '').replace('_', ' ')})"
     else:
-        payload["amount"] = str(orig_amount)
+        if new_amount is not None and _dec(new_amount) > 0:
+            orig_amount = _dec(new_amount)
+            payload["missing_fields"] = [f for f in missing_fields if f != "amount"]
+
+        adv = _dec(advance_paid) if advance_paid is not None else Decimal("0.00")
+        if adv > 0 and adv < orig_amount:
+            remaining = (orig_amount - adv).quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+            payload["original_amount"] = str(orig_amount)
+            payload["advance_paid"] = str(adv)
+            payload["amount"] = str(remaining)
+            payload["description"] = f"{payload.get('description', 'Credit sale')} (Total {_fmt_inr(orig_amount)}, Advance {_fmt_inr(adv)}, Net {_fmt_inr(remaining)})"
+        else:
+            payload["amount"] = str(orig_amount)
 
     if party_name:
         payload["party_name"] = party_name
+
+    final_missing = list(payload.get("missing_fields") or [])
+    draft_status = "needs_clarification" if final_missing else "pending_confirmation"
+    payload["missing_fields"] = final_missing
 
     draft.payload = json.dumps(payload, ensure_ascii=False)
     db.commit()
@@ -1114,11 +1767,10 @@ def apply_draft_correction_tool(
 
     return {
         "tool": "apply_draft_correction",
-        "status": "pending_confirmation",
+        "status": draft_status,
         "draft": {
             "draft_id": draft.id,
-            "status": "pending_confirmation",
-            "missing_fields": [],
+            "status": draft_status,
             **payload,
         },
     }

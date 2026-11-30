@@ -29,7 +29,7 @@ function SingleSeriesChartCard({
   loadingLabel,
 }) {
   return (
-    <Card title={title}>
+    <Card title={title} className="min-w-0 overflow-hidden">
       {isLoading ? (
         <LoadingState message={loadingLabel} className="border-0 py-10" />
       ) : error ? (
@@ -46,7 +46,7 @@ function SingleSeriesChartCard({
           className="border-0 bg-warm-white py-8"
         />
       ) : (
-        <div className="h-64 w-full min-w-0">
+        <div className="h-64 w-full min-w-0 overflow-hidden">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               data={data}
@@ -137,8 +137,8 @@ export function DashboardCharts({
         !error &&
         Array.isArray(comparisonSeries) &&
         comparisonSeries.length > 0 && (
-          <Card title={t('transactions.dashboard.comparisonChartTitle')}>
-            <div className="h-64 w-full min-w-0">
+          <Card title={t('transactions.dashboard.comparisonChartTitle')} className="min-w-0 overflow-hidden">
+            <div className="h-64 w-full min-w-0 overflow-hidden">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={comparisonSeries}

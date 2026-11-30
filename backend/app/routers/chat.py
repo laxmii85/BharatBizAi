@@ -122,7 +122,12 @@ def list_conversations(
     db: Session = Depends(get_db),
     u: User = Depends(current_user),
 ):
+    bid = optional_business_id(u, db)
     q = db.query(Conversation).filter(Conversation.user_id == u.id)
+    if bid > 0:
+        q = q.filter(
+            (Conversation.business_id == bid) | (Conversation.business_id.is_(None))
+        )
     if not include_archived:
         q = q.filter(Conversation.archived_at.is_(None))
     total = q.count()
@@ -296,6 +301,11 @@ async def send_message(
         "assistant_message": _serialize_message(assistant_msg),
         "status": ai_result["status"],
         "intent": ai_result.get("intent"),
+        "action_type": ai_result.get("action_type"),
+        "module": ai_result.get("module"),
+        "draft_id": ai_result.get("draft_id"),
+        "missing_fields": ai_result.get("missing_fields"),
+        "requires_confirmation": ai_result.get("requires_confirmation", False),
         "answer": ai_result["answer"],
         "reply": ai_result["answer"],
         "language": ai_result["language"],

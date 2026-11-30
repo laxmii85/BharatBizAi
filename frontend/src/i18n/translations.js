@@ -4,6 +4,7 @@ const en = {
   nav: {
     assistant: 'AI Assistant',
     dashboard: 'Dashboard',
+    goToDashboard: 'Go to Dashboard',
     khata: 'Khata',
     customers: 'Customers',
     suppliers: 'Suppliers',
@@ -529,11 +530,16 @@ const en = {
     },
     types: {
       sale: 'Sale',
+      cash_sale: 'Cash Sale',
       credit_sale: 'Credit Sale',
       expense: 'Expense',
       purchase: 'Purchase',
+      cash_purchase: 'Cash Purchase',
+      credit_purchase: 'Credit Purchase',
       customer_payment: 'Customer Payment',
       supplier_payment: 'Supplier Payment',
+      sales_return: 'Sales Return',
+      purchase_return: 'Purchase Return',
     },
     statuses: {
       completed: 'Completed',
@@ -715,6 +721,7 @@ const hi = {
   nav: {
     assistant: 'AI सहायक',
     dashboard: 'डैशबोर्ड',
+    goToDashboard: 'डैशबोर्ड पर जाएं',
     khata: 'खाता',
     customers: 'ग्राहक',
     suppliers: 'सप्लायर',
@@ -1240,11 +1247,16 @@ const hi = {
     },
     types: {
       sale: 'बिक्री (Sale)',
+      cash_sale: 'नकद बिक्री',
       credit_sale: 'उधार बिक्री',
       expense: 'खर्च',
       purchase: 'खरीद (Purchase)',
+      cash_purchase: 'नकद खरीद',
+      credit_purchase: 'उधार खरीद',
       customer_payment: 'ग्राहक से पेमेंट',
       supplier_payment: 'सप्लायर को पेमेंट',
+      sales_return: 'बिक्री वापसी',
+      purchase_return: 'खरीद वापसी',
     },
     statuses: {
       completed: 'पूरा हुआ',
@@ -1426,6 +1438,7 @@ const gu = {
   nav: {
     assistant: 'AI સહાયક',
     dashboard: 'ડેશબોર્ડ',
+    goToDashboard: 'ડેશબોર્ડ પર જાઓ',
     khata: 'ખાતા',
     customers: 'ગ્રાહકો',
     suppliers: 'સપ્લાયર્સ',
@@ -1951,11 +1964,16 @@ const gu = {
     },
     types: {
       sale: 'વેચાણ (Sale)',
+      cash_sale: 'રોકડ વેચાણ',
       credit_sale: 'ઉધાર વેચાણ',
       expense: 'ખર્ચ',
       purchase: 'ખરીદી (Purchase)',
+      cash_purchase: 'રોકડ ખરીદી',
+      credit_purchase: 'ઉધાર ખરીદી',
       customer_payment: 'ગ્રાહકનું પેમેન્ટ',
       supplier_payment: 'સપ્લાયરનું પેમેન્ટ',
+      sales_return: 'વેચાણ પરત',
+      purchase_return: 'ખરીદી પરત',
     },
     statuses: {
       completed: 'પૂર્ણ',

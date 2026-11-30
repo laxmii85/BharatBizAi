@@ -56,6 +56,12 @@ export function useVoiceRecorder({ language }) {
   const [detectedLanguage, setDetectedLanguage] = useState(language || 'en');
   const [errorKey, setErrorKey] = useState('');
 
+  useEffect(() => {
+    if (language) {
+      setDetectedLanguage(language);
+    }
+  }, [language]);
+
   const mediaStreamRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const chunksRef = useRef([]);
@@ -65,6 +71,8 @@ export function useVoiceRecorder({ language }) {
   const isCancelledRef = useRef(false);
   const isMountedRef = useRef(true);
   const durationRef = useRef(0);
+  const recognitionRef = useRef(null);
+  const liveTranscriptRef = useRef('');
 
   const releaseMediaResources = useCallback(() => {
     if (timerRef.current) {
@@ -89,6 +97,15 @@ export function useVoiceRecorder({ language }) {
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       mediaStreamRef.current = null;
+    }
+
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      recognitionRef.current = null;
     }
 
     mediaRecorderRef.current = null;
@@ -207,6 +224,36 @@ export function useVoiceRecorder({ language }) {
         if (!isMountedRef.current) return;
         setVoiceState(VOICE_STATES.RECORDING);
         startAudioLevelMeter(stream);
+        liveTranscriptRef.current = '';
+
+        // Start browser SpeechRecognition in parallel for fast, accurate Hindi/Gujarati/English
+        const SpeechRec =
+          typeof window !== 'undefined' &&
+          (window.SpeechRecognition || window.webkitSpeechRecognition);
+        if (SpeechRec) {
+          try {
+            const rec = new SpeechRec();
+            rec.lang =
+              language === 'gu' ? 'gu-IN' : language === 'hi' ? 'hi-IN' : 'en-IN';
+            rec.continuous = true;
+            rec.interimResults = true;
+            rec.onresult = (event) => {
+              let full = '';
+              for (let i = 0; i < event.results.length; i += 1) {
+                full += event.results[i][0].transcript + ' ';
+              }
+              liveTranscriptRef.current = full.trim();
+            };
+            rec.onerror = () => {
+              // Ignore browser STT error; Faster-Whisper backend will handle fallback
+            };
+            rec.start();
+            recognitionRef.current = rec;
+          } catch {
+            recognitionRef.current = null;
+          }
+        }
+
         timerRef.current = setInterval(() => {
           durationRef.current += 1;
           setDurationSeconds(durationRef.current);
@@ -217,6 +264,7 @@ export function useVoiceRecorder({ language }) {
         const recordedChunks = chunksRef.current;
         const recordedDuration = durationRef.current;
         const recorderType = recorder.mimeType || mimeType || 'audio/webm';
+        const instantText = (liveTranscriptRef.current || '').trim();
         releaseMediaResources();
 
         if (!isMountedRef.current) return;
@@ -224,6 +272,14 @@ export function useVoiceRecorder({ language }) {
         if (isCancelledRef.current) {
           chunksRef.current = [];
           setVoiceState(VOICE_STATES.IDLE);
+          return;
+        }
+
+        if (instantText) {
+          chunksRef.current = [];
+          setTranscript(instantText);
+          setDetectedLanguage(language || 'en');
+          setVoiceState(VOICE_STATES.TRANSCRIPT_AVAILABLE);
           return;
         }
 
@@ -240,7 +296,7 @@ export function useVoiceRecorder({ language }) {
         try {
           const result = await voiceService.transcribeAudio({
             audioBlob,
-            language: 'auto',
+            language: language || 'en',
             durationSeconds: recordedDuration,
           });
           if (!isMountedRef.current) return;
@@ -253,14 +309,16 @@ export function useVoiceRecorder({ language }) {
           }
 
           setTranscript(text);
-          setDetectedLanguage(result.language || language || 'en');
+          setDetectedLanguage(language || result.language || 'en');
           setVoiceState(VOICE_STATES.TRANSCRIPT_AVAILABLE);
         } catch (err) {
           if (!isMountedRef.current) return;
           setErrorKey(
             err?.code === 'EMPTY_AUDIO'
               ? 'voice.errors.emptyAudio'
-              : 'voice.errors.transcriptionFailed'
+              : err?.status === 422
+                ? 'voice.errors.emptyTranscript'
+                : 'voice.errors.transcriptionFailed'
           );
           setVoiceState(VOICE_STATES.ERROR);
         }

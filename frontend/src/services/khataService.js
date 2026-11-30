@@ -297,8 +297,36 @@ const mockKhataAdapter = {
 export const khataService = {
   async getParties(params = {}) {
     if (import.meta.env.VITE_ENABLE_BACKEND_KHATA === 'true') {
-      const response = await apiClient.get('/parties', { params });
-      return response.data;
+      // Fetch all parties so summary cards always reflect both Customers and Suppliers
+      const response = await apiClient.get('/parties', {
+        params: params?.search ? { search: params.search } : undefined,
+      });
+      const data = response.data;
+      if (Array.isArray(data)) {
+        const totalCust = data
+          .filter((p) => p.party_type === 'customer' || p.party_type === 'both')
+          .reduce((acc, p) => acc + Number(p.outstanding_balance || 0), 0);
+        const totalSupp = data
+          .filter((p) => p.party_type === 'supplier')
+          .reduce((acc, p) => acc + Number(p.outstanding_balance || 0), 0);
+        const custCount = data.filter((p) => p.party_type === 'customer' || p.party_type === 'both').length;
+        const suppCount = data.filter((p) => p.party_type === 'supplier' || p.party_type === 'both').length;
+
+        const filteredItems = params?.type
+          ? data.filter((p) => p.party_type === params.type || p.party_type === 'both')
+          : data;
+
+        return {
+          items: filteredItems,
+          summary: {
+            total_customer_receivable: totalCust,
+            total_supplier_payable: totalSupp,
+            customer_count: custCount,
+            supplier_count: suppCount,
+          },
+        };
+      }
+      return data;
     }
     return mockKhataAdapter.getParties(params);
   },
@@ -314,7 +342,18 @@ export const khataService = {
   async getPartyLedger(partyId) {
     if (import.meta.env.VITE_ENABLE_BACKEND_KHATA === 'true') {
       const response = await apiClient.get(`/parties/${partyId}/ledger`);
-      return response.data;
+      const data = response.data || {};
+      if (typeof data.party === 'string') {
+        return {
+          ...data,
+          party: {
+            id: partyId,
+            name: data.party,
+            outstanding_balance: data.outstanding_balance ?? 0,
+          },
+        };
+      }
+      return data;
     }
     return mockKhataAdapter.getPartyLedger(partyId);
   },

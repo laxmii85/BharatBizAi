@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../store/useAuthStore';
 import { AUTH_STATUS, ROUTES } from '../../utils/constants';
+import { LoadingState } from '../common/LoadingState';
 import { GuestRestrictedPrompt } from './GuestRestrictedPrompt';
 
 /**
@@ -8,7 +9,16 @@ import { GuestRestrictedPrompt } from './GuestRestrictedPrompt';
  */
 export function RequireAppAccess() {
   const authStatus = useAuthStore((state) => state.authStatus);
+  const isRestoringSession = useAuthStore((state) => state.isRestoringSession);
   const location = useLocation();
+
+  if (isRestoringSession) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-warm-white p-6">
+        <LoadingState message="Restoring your account..." />
+      </div>
+    );
+  }
 
   if (authStatus === AUTH_STATUS.LOGGED_OUT) {
     return (

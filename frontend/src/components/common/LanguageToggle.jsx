@@ -28,7 +28,7 @@ export function LanguageToggle({ className }) {
           type="button"
           onClick={() => setLanguage(lang.code)}
           className={cn(
-            'min-h-9 rounded-lg px-2.5 py-1 text-sm font-semibold transition-colors cursor-pointer',
+            'min-h-9 rounded-lg px-2 py-1 text-xs font-semibold transition-colors cursor-pointer sm:px-2.5 sm:text-sm',
             language === lang.code
               ? 'bg-primary text-white'
               : 'text-text-secondary hover:text-text-primary'

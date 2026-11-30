@@ -2,6 +2,7 @@ import axios from 'axios';
 import { API_BASE_URL } from '../utils/constants';
 
 const AUTH_TOKEN_KEY = 'bharatbiz_auth_token';
+const ACTIVE_BUSINESS_ID_KEY = 'bharatbiz_active_business_id';
 
 function readStoredToken() {
   try {
@@ -13,7 +14,37 @@ function readStoredToken() {
   }
 }
 
+function readStoredBusinessId() {
+  try {
+    return typeof window !== 'undefined'
+      ? window.localStorage.getItem(ACTIVE_BUSINESS_ID_KEY)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 let inMemoryAuthToken = readStoredToken();
+let inMemoryBusinessId = readStoredBusinessId();
+
+export function getActiveBusinessId() {
+  return inMemoryBusinessId;
+}
+
+export function setActiveBusinessId(businessId) {
+  inMemoryBusinessId = businessId || null;
+  try {
+    if (typeof window !== 'undefined') {
+      if (businessId) {
+        window.localStorage.setItem(ACTIVE_BUSINESS_ID_KEY, businessId);
+      } else {
+        window.localStorage.removeItem(ACTIVE_BUSINESS_ID_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
 
 /**
  * Returns the current bearer token (memory or persisted session token).
@@ -88,9 +119,12 @@ const apiClient = axios.create({
 
 apiClient.interceptors.request.use(
   (config) => {
+    config.headers = config.headers || {};
     if (inMemoryAuthToken) {
-      config.headers = config.headers || {};
       config.headers.Authorization = `Bearer ${inMemoryAuthToken}`;
+    }
+    if (inMemoryBusinessId) {
+      config.headers['X-Business-Id'] = inMemoryBusinessId;
     }
     return config;
   },

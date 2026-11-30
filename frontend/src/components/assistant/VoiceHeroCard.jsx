@@ -22,6 +22,8 @@ export function VoiceHeroCard({
   audioLevel,
   transcript,
   onTranscriptChange,
+  voiceLanguage = 'en',
+  onVoiceLanguageChange,
   errorKey,
   onStartRecording,
   onStopRecording,
@@ -60,6 +62,29 @@ export function VoiceHeroCard({
               <p className="max-w-md text-base font-medium text-text-primary">
                 {t('voice.idleDesc')}
               </p>
+              {onVoiceLanguageChange && (
+                <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1 sm:justify-start">
+                  {[
+                    { code: 'hi', label: 'हिंदी' },
+                    { code: 'gu', label: 'ગુજરાતી' },
+                    { code: 'en', label: 'English' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.code}
+                      type="button"
+                      onClick={() => onVoiceLanguageChange(opt.code)}
+                      className={cn(
+                        'rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer',
+                        voiceLanguage === opt.code
+                          ? 'border-primary bg-primary text-white'
+                          : 'border-border-light bg-surface text-text-secondary hover:border-primary/40 hover:text-deep-teal'
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

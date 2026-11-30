@@ -49,20 +49,20 @@ export function LandingPage() {
   return (
     <div className="flex min-h-screen flex-col bg-warm-white text-text-primary">
       <header className="border-b border-border-light bg-surface">
-        <div className="mx-auto flex min-h-18 max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-white">
+        <div className="mx-auto flex min-h-16 max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:min-h-18 sm:gap-3 sm:px-6 sm:py-3">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-white sm:h-11 sm:w-11">
               <Sparkles className="h-5 w-5" aria-hidden="true" />
             </div>
-            <div>
-              <p className="text-lg font-bold leading-tight text-deep-teal">
+            <div className="min-w-0">
+              <p className="truncate text-base font-bold leading-tight text-deep-teal sm:text-lg">
                 {t('brandName')}
               </p>
-              <p className="text-xs text-text-secondary">{t('brandTagline')}</p>
+              <p className="hidden truncate text-xs text-text-secondary sm:block">{t('brandTagline')}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <LanguageToggle />
             {authStatus === AUTH_STATUS.REGISTERED && (
               <Link to={ROUTES.ASSISTANT} className="hidden sm:inline-flex">

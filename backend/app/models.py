@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, date
 from typing import Optional
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, JSON, Numeric, String, Text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, JSON, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 
@@ -9,6 +9,7 @@ from app.db import Base
 class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), unique=True, index=True, default=lambda: str(uuid.uuid4()))
     name: Mapped[str] = mapped_column(String(120))
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
@@ -16,13 +17,43 @@ class User(Base):
     mobile_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class Business(Base):
- __tablename__="businesses"
- id:Mapped[int]=mapped_column(primary_key=True)
- owner_id:Mapped[int]=mapped_column(ForeignKey("users.id"),unique=True)
- name:Mapped[str]=mapped_column(String(180))
- state:Mapped[str]=mapped_column(String(80),default="Gujarat")
- language:Mapped[str]=mapped_column(String(8),default="hi")
+    __tablename__ = "businesses"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[str] = mapped_column(String(36), unique=True, index=True, default=lambda: str(uuid.uuid4()))
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(180))
+    business_type: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    category: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    business_size: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    address: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    city: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    state: Mapped[str] = mapped_column(String(80), default="Gujarat")
+    pin_code: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    gstin: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    business_contact: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    same_as_registered_mobile: Mapped[bool] = mapped_column(Boolean, default=False)
+    preferred_language: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    language: Mapped[str] = mapped_column(String(8), default="hi")
+    years_in_business: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class BusinessMember(Base):
+    __tablename__ = "business_members"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(30), default="owner")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "business_id", name="uq_business_members_user_business"),
+    )
 class Party(Base):
  __tablename__="parties"
  id:Mapped[int]=mapped_column(primary_key=True)

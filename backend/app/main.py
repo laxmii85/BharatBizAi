@@ -1,8 +1,9 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from app.core import settings
 from app.db import Base, engine, run_safe_migrations
 from app import models
+from app.security import active_business_uuid_var
 from app.routers import auth, parties, transactions, voice, dashboard, advisor, imports, profile, chat, products, invoices, insights, schemes, reports
 
 Base.metadata.create_all(bind=engine)
@@ -16,6 +17,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def bind_active_business_context(request: Request, call_next):
+    raw_bid = request.headers.get("x-business-id")
+    token = active_business_uuid_var.set(raw_bid.strip() if raw_bid else None)
+    try:
+        return await call_next(request)
+    finally:
+        active_business_uuid_var.reset(token)
 for r in [
     auth.router,
     parties.router,

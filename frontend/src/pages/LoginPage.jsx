@@ -50,12 +50,14 @@ export function LoginPage() {
   const handleSubmit = async (event) => {
     event.preventDefault();
 
-    const nameCheck = validateFullName(fullName);
     const mobileCheck = validateIndianMobile(mobileDigits);
+    const trimmedName = fullName.trim();
+    const nameCheck = trimmedName ? validateFullName(trimmedName) : null;
 
-    if (!nameCheck.valid || !mobileCheck.valid) {
+    if (!mobileCheck.valid || (nameCheck && !nameCheck.valid)) {
       setErrors({
-        fullName: nameCheck.valid ? undefined : t(nameCheck.errorKey),
+        fullName:
+          nameCheck && !nameCheck.valid ? t(nameCheck.errorKey) : undefined,
         mobile: mobileCheck.valid ? undefined : t(mobileCheck.errorKey),
       });
       return;
@@ -64,9 +66,19 @@ export function LoginPage() {
     setIsSubmitting(true);
     try {
       const challenge = await authService.requestOtp({
-        fullName: nameCheck.value,
+        fullName: nameCheck ? nameCheck.value : '',
         mobileDigits: mobileCheck.digits,
       });
+
+      // Only require full name for first-time registration when not already saved on backend
+      if (challenge.isExistingUser === false && !trimmedName) {
+        const requiredCheck = validateFullName('');
+        setErrors({
+          fullName: t(requiredCheck.errorKey),
+        });
+        return;
+      }
+
       setPendingAuth(challenge);
       navigate(ROUTES.VERIFY_OTP);
     } finally {
@@ -79,19 +91,33 @@ export function LoginPage() {
     navigate(ROUTES.ASSISTANT);
   };
 
+  const handleDemoLogin = async () => {
+    setIsSubmitting(true);
+    try {
+      const challenge = await authService.requestOtp({
+        fullName: 'Amit Patel',
+        mobileDigits: '9900112233',
+      });
+      setPendingAuth(challenge);
+      navigate(ROUTES.VERIFY_OTP);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   return (
     <div className="flex min-h-screen flex-col bg-warm-white text-text-primary">
       <header className="border-b border-border-light bg-surface">
-        <div className="mx-auto flex min-h-16 max-w-3xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+        <div className="mx-auto flex min-h-16 max-w-3xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-6">
           <Link
             to={ROUTES.LANDING}
-            className="inline-flex min-h-11 items-center gap-2 rounded-xl px-2 py-1.5 text-sm font-semibold text-text-primary hover:bg-warm-white"
+            className="inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-semibold text-text-primary hover:bg-warm-white sm:gap-2 sm:text-sm"
           >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>{t('auth.backToWelcome')}</span>
+            <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">{t('auth.backToWelcome')}</span>
           </Link>
 
-          <LanguageToggle />
+          <LanguageToggle className="shrink-0" />
         </div>
       </header>
 
@@ -186,7 +212,17 @@ export function LoginPage() {
             </Button>
           </form>
 
-          <div className="mt-6 border-t border-border-light pt-5 text-center">
+          <div className="mt-6 space-y-2.5 border-t border-border-light pt-5 text-center">
+            <Button
+              variant="secondary"
+              size="md"
+              leftIcon={Smartphone}
+              onClick={handleDemoLogin}
+              disabled={isSubmitting}
+              fullWidth
+            >
+              Demo Store Sign-In (Shreeji General Store)
+            </Button>
             <Button
               variant="ghost"
               size="md"

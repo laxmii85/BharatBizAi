@@ -40,6 +40,7 @@ def _load_model():
             settings.WHISPER_MODEL,
             device=settings.WHISPER_DEVICE,
             compute_type=settings.WHISPER_COMPUTE_TYPE,
+            cpu_threads=8,
         )
         logger.info("Whisper model loaded successfully.")
     except ImportError:
@@ -84,8 +85,12 @@ def _sync_transcribe(audio_path: str, language: Optional[str]) -> dict:
     segments, info = _model.transcribe(
         audio_path,
         language=language,
-        beam_size=5,
+        beam_size=1,
+        condition_on_previous_text=False,
+        no_speech_threshold=0.6,
+        compression_ratio_threshold=2.0,
         vad_filter=True,
+        vad_parameters={"threshold": 0.35, "min_speech_duration_ms": 150},
         task="transcribe",
     )
 

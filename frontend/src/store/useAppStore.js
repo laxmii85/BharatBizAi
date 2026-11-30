@@ -16,6 +16,10 @@ export const useAppStore = create((set) => ({
   toggleMobileMenu: () =>
     set((state) => ({ isMobileMenuOpen: !state.isMobileMenuOpen })),
 
+  isSidebarCollapsed: false,
+  toggleSidebar: () =>
+    set((state) => ({ isSidebarCollapsed: !state.isSidebarCollapsed })),
+
   toasts: [],
   addToast: ({ title, message, type = 'info', duration = 4000 }) => {
     const id = ++toastCounter;

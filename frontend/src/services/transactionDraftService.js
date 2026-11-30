@@ -232,15 +232,75 @@ export const transactionDraftService = {
 
   async saveTransaction({ draft }) {
     if (import.meta.env.VITE_ENABLE_BACKEND_TRANSACTIONS === 'true') {
+      if (draft.form_type === 'customer' || draft.form_type === 'supplier') {
+        const response = await apiClient.post('/parties', {
+          name: (draft.name || '').trim(),
+          phone: (draft.phone || '').trim() || null,
+          party_type: draft.form_type,
+          notes: (draft.notes || '').trim() || null,
+        });
+        return response.data;
+      }
+
+      if (draft.form_type === 'product') {
+        const response = await apiClient.post('/products', {
+          name: (draft.name || '').trim(),
+          category: draft.category || 'General',
+          unit: draft.unit || 'pcs',
+          selling_price: Number(draft.selling_price || 0),
+          cost_price: draft.cost_price ? Number(draft.cost_price) : null,
+          gst_rate: Number(draft.gst_rate || 0),
+          stock_qty: Number(draft.stock_qty || 0),
+          low_stock_threshold: Number(draft.low_stock_threshold || 5),
+        });
+        return response.data;
+      }
+
+      if (draft.form_type === 'inventory') {
+        const response = await apiClient.post(`/products/${draft.product_id}/adjust`, {
+          movement_type: draft.movement_type || 'adjustment',
+          quantity: Number(draft.quantity),
+          notes: draft.notes || '',
+        });
+        return response.data;
+      }
+
+      if (draft.form_type === 'invoice') {
+        const response = await apiClient.post('/invoices', {
+          party_id: draft.party_id || null,
+          customer_name: (draft.customer_name || '').trim(),
+          customer_phone: (draft.customer_phone || '').trim() || null,
+          invoice_date: draft.invoice_date || null,
+          status: 'issued',
+          notes: draft.notes || '',
+          items: (draft.items || []).map((it) => ({
+            product_id: it.product_id || null,
+            name: (it.name || '').trim(),
+            quantity: Number(it.quantity || 1),
+            unit_price: Number(it.unit_price || 0),
+            tax_rate: Number(it.tax_rate || 0),
+          })),
+        });
+        return response.data;
+      }
+
       if (draft.draft_id && /^\d+$/.test(String(draft.draft_id))) {
-        const response = await apiClient.post(`/voice/drafts/${draft.draft_id}/confirm`);
+        const response = await apiClient.post(`/voice/drafts/${draft.draft_id}/confirm`, {
+          transaction_type: draft.transaction_type || undefined,
+          party_name: draft.party || draft.party_name || undefined,
+          party_id: draft.party_id || undefined,
+          amount: draft.amount ? Number(draft.amount) : undefined,
+          description: draft.description || undefined,
+          payment_mode: draft.payment_mode || undefined,
+          items: Array.isArray(draft.items) ? draft.items : undefined,
+        });
         return response.data;
       }
       const typeMap = { sale: 'cash_sale', credit_given: 'credit_sale', purchase: 'cash_purchase', payment_received: 'customer_payment', payment_made: 'supplier_payment' };
       const response = await apiClient.post('/transactions', {
         transaction_type: typeMap[draft.transaction_type] || draft.transaction_type,
         amount: Number(draft.amount), description: draft.description || draft.original_transcript || '',
-        transaction_date: draft.date || new Date().toISOString().slice(0,10),
+        transaction_date: draft.date || draft.transaction_date || new Date().toISOString().slice(0,10),
       });
       return response.data;
     }

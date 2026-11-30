@@ -30,6 +30,7 @@ async def ollama_chat(messages: list[dict], timeout: Optional[float] = None) -> 
     payload = {
         "model": settings.OLLAMA_MODEL,
         "stream": False,
+        "options": {"num_predict": 240},
         "messages": messages,
     }
     effective_timeout = timeout or settings.OLLAMA_TIMEOUT
