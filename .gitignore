@@ -32,6 +32,7 @@ build/
 *.onnx
 models/
 *.mp4
+!bharatbiz_ai_2min_final.mp4
 *.webm
 *.mp3
 *.wav
