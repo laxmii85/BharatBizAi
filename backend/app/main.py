@@ -12,7 +12,8 @@ run_safe_migrations()
 app = FastAPI(title=settings.APP_NAME)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[x.strip() for x in settings.CORS_ORIGINS.split(",")],
+    allow_origins=[x.strip().rstrip("/") for x in settings.CORS_ORIGINS.split(",") if x.strip()],
+    allow_origin_regex=r"^https://.*\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
